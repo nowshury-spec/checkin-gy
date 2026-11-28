@@ -376,10 +376,10 @@ function startStaff() {
   const THEMES = [["gold","Gold"],["white","White"],["green","Green"],["blue","Blue"],["red","Red"],["dark","Black"]];
   const dayOffset = n => { const d = new Date(todayGY() + "T12:00:00"); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
   const adCardHtml = a => `<div class="ad t-${esc(a.theme || "gold")}"><span class="lbl">Advertisement · ${esc(a.advertiser || "Advertiser")}</span><h3>${esc(a.headline || "Your headline here")}</h3>${a.body ? `<p>${esc(a.body)}</p>` : ""}${a.contact ? `<span class="ct">${esc(a.contact)}</span>` : ""}</div>`;
-  const navHtml = () => `<header><div class="brand"><i></i>CheckIn GY <small>${esc(tab === "ads" ? "Ads manager" : clinic ? clinic.name : "")}</small></div>
+  const navHtml = () => `<header><div class="brand"><i></i>CheckIn GY <small>${esc(tab === "ads" ? "Ads manager" : tab === "admin" ? "Admin" : clinic ? clinic.name : "")}</small></div>
       <nav>${isStaff ? `<button class="pill" id="tn" aria-pressed="${tab==="nurse"}">Nurse triage</button><button class="pill" id="td" aria-pressed="${tab==="doctor"}">Doctor</button>` : ""}
-      ${isAdmin ? `<button class="pill" id="ta" aria-pressed="${tab==="ads"}">TV ads</button>` : ""}
-      ${isStaff && tab !== "ads" ? `<span class="live${live ? "" : " off"}">${live ? "Live" : "Offline"}</span>` : ""}
+      ${isAdmin ? `<button class="pill" id="tad" aria-pressed="${tab==="admin"}">Admin</button><button class="pill" id="ta" aria-pressed="${tab==="ads"}">TV ads</button>` : ""}
+      ${isStaff && tab !== "ads" && tab !== "admin" ? `<span class="live${live ? "" : " off"}">${live ? "Live" : "Offline"}</span>` : ""}
       <span style="color:var(--mut);font-size:15px">${esc(me.full_name)}</span><button class="pill" id="out">Sign out</button></nav></header>`;
 
   async function loadAds() {
@@ -436,6 +436,64 @@ function startStaff() {
       <p class="note">Tip: charge advertisers a monthly fee per clinic, and use the showing counts as proof of how often their ad ran.</p>
       </main>`;
   }
+  // ===== Admin: clinics, kiosks, TV links, staff =====
+  let adm = {clinics: [], kiosks: [], staff: []}, admMsg = "", admOk = null, admBusy = false, armed = null, copied = "";
+  const baseUrl = () => location.origin + location.pathname;
+  const genPw = () => { const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"; const r = new Uint32Array(12); crypto.getRandomValues(r); return "Ck-" + Array.from(r, x => a[x % a.length]).join(""); };
+  const makeCode = name => { let c = String(name).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8); if (c.length < 3) c = (c + "CLN").slice(0, 3);
+    let k = c, i = 2; while (adm.clinics.some(x => x.code === k)) k = c.slice(0, 10) + i++; return k; };
+  async function loadAdmin() {
+    const [c, k, st] = await Promise.all([
+      sb.from("clinics").select("id, name, code").order("name"),
+      sb.from("kiosks").select("id, clinic_id, label, kiosk_key, active").order("created_at"),
+      sb.from("staff").select("user_id, clinic_id, full_name, role, email").order("full_name")]);
+    if (c.error || k.error || st.error) { admMsg = "Couldn't load the admin data. Check your internet connection."; }
+    else adm = {clinics: c.data || [], kiosks: k.data || [], staff: st.data || []};
+    if (tab === "admin") render();
+  }
+  async function staffCall(body) {
+    const { data, error } = await sb.functions.invoke("manage-staff", {body});
+    if (!error) return {ok: true, data};
+    let m = "Something went wrong. Try again.";
+    try { const j = await error.context.json(); if (j && j.error) m = j.error; } catch (e) {}
+    return {ok: false, error: m};
+  }
+  const linkRow = (label, url, id) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><span class="note" style="margin:0">${esc(label)}</span>
+    <code style="font-size:13px;background:var(--soft);padding:4px 8px;border-radius:8px;overflow-wrap:anywhere">${esc(url)}</code>
+    <button class="btn sm ghost copy" data-copy="${esc(url)}" data-cid="${esc(id)}">${copied === id ? "Copied ✓" : "Copy"}</button></div>`;
+  function adminPage() {
+    const activeK = adm.kiosks.filter(k => k.active).length;
+    return `${navHtml()}<main class="wide"><h1>Admin</h1><p class="sub">Add clinics, set up kiosks and TV screens, and manage nurse and doctor logins.</p>
+      <div class="stats"><div><b>${adm.clinics.length}</b><span>clinics</span></div><div><b>${activeK}</b><span>kiosks switched on</span></div><div><b>${adm.staff.length}</b><span>staff logins</span></div></div>
+      ${admMsg ? `<div class="err">${esc(admMsg)}</div>` : ""}
+      ${admOk ? `<div class="panel" style="border-color:var(--grn);background:light-dark(#eef8f2,#173323)"><h3>${esc(admOk.title)}</h3>
+        <p style="margin:0 0 6px">${esc(admOk.text)}</p>${admOk.login ? `<p style="margin:0"><b>Email:</b> ${esc(admOk.login.email)}<br><b>Password:</b> <code>${esc(admOk.login.password)}</code></p>
+        <div class="btns" style="margin-top:10px"><button class="btn sm copy" data-copy="Email: ${esc(admOk.login.email)}\nPassword: ${esc(admOk.login.password)}\nSign in at: ${esc(baseUrl())}" data-cid="login">${copied === "login" ? "Copied ✓" : "Copy login details"}</button>
+        <button class="btn sm ghost" id="okclose">Done</button></div><p class="note">Write this down or send it to them now. The password won't be shown again.</p>` : `<div class="btns" style="margin-top:10px"><button class="btn sm ghost" id="okclose">Done</button></div>`}</div>` : ""}
+      <form class="panel" id="fclinic"><h3>Add a clinic</h3><div class="row" style="margin:0"><div><label for="c_name">Clinic name</label><input id="c_name" maxlength="80" required placeholder="e.g. Riverside Medical Centre"></div>
+        <div><label for="c_code">Short code (optional)</label><input id="c_code" maxlength="12" placeholder="Made from the name" style="text-transform:uppercase"></div></div>
+        <p class="note">The short code goes in the TV link. Letters and numbers only.</p>
+        <div class="btns" style="margin-top:10px"><button class="btn sm" ${admBusy ? "disabled" : ""}>Add clinic</button></div></form>
+      ${adm.clinics.map(c => { const ks = adm.kiosks.filter(k => k.clinic_id === c.id), st = adm.staff.filter(x => x.clinic_id === c.id);
+        return `<div class="panel"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline"><h3 style="margin:0">${esc(c.name)}</h3><span class="tag">${esc(c.code)}</span></div>
+        ${linkRow("Waiting-room TV:", baseUrl() + "?display=" + c.code, "tv" + c.id)}
+        <p class="sec" style="margin-top:18px">Kiosks</p>
+        ${ks.length ? ks.map(k => `<div style="border-bottom:1px solid var(--line);padding:8px 0"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${esc(k.label)}</b>
+          <span class="tag ${k.active ? "called" : ""}">${k.active ? "On" : "Off"}</span><button class="btn sm ghost ktog" data-id="${esc(k.id)}">${k.active ? "Switch off" : "Switch on"}</button></div>
+          ${k.active ? linkRow("Kiosk link:", baseUrl() + "?kiosk=" + k.kiosk_key, "k" + k.id) : ""}</div>`).join("") : `<p class="empty" style="padding:4px 0">No kiosks yet.</p>`}
+        <form class="fkiosk" data-clinic="${esc(c.id)}" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><input name="label" maxlength="60" required placeholder="Kiosk name, e.g. Front desk" style="flex:1 1 220px">
+          <button class="btn sm ghost" ${admBusy ? "disabled" : ""}>Add kiosk</button></form>
+        <p class="sec" style="margin-top:18px">Staff</p>
+        ${st.length ? `<table class="stack"><thead><tr><th>Name</th><th>Role</th><th>Email</th><th></th></tr></thead><tbody>${st.map(x => `<tr><td>${esc(x.full_name)}</td><td>${esc(x.role === "doctor" ? "Doctor" : x.role === "nurse" ? "Nurse" : x.role)}</td><td style="overflow-wrap:anywhere">${esc(x.email || "")}</td>
+          <td><div class="act"><button class="sreset" data-id="${esc(x.user_id)}">${armed === "r" + x.user_id ? "Tap again to reset" : "New password"}</button>
+          <button class="sremove" data-id="${esc(x.user_id)}" ${armed === "d" + x.user_id ? 'style="background:var(--red);color:#fff;border-color:var(--red)"' : ""}>${armed === "d" + x.user_id ? "Tap again to remove" : "Remove"}</button></div></td></tr>`).join("")}</tbody></table>` : `<p class="empty" style="padding:4px 0">No staff yet.</p>`}
+        <form class="fstaff" data-clinic="${esc(c.id)}" style="margin-top:12px"><div class="row" style="margin-bottom:10px"><div><label>Name</label><input name="full_name" maxlength="80" required></div>
+          <div><label>Email</label><input name="email" type="email" required autocomplete="off"></div>
+          <div><label>Role</label><select name="role"><option value="nurse">Nurse</option><option value="doctor">Doctor</option></select></div></div>
+          <button class="btn sm" ${admBusy ? "disabled" : ""}>${admBusy ? "Working…" : "Add staff login"}</button><p class="note">A strong password is made for them automatically and shown once.</p></form></div>`; }).join("")}
+      </main>`;
+  }
+
   const readAdForm = () => { const g = id => (document.getElementById(id) || {}).value || "";
     return {advertiser: g("a_adv").trim(), headline: g("a_hl").trim(), body: g("a_body").trim() || null, contact: g("a_ct").trim() || null,
       theme: g("a_th") || "gold", seconds: Math.min(60, Math.max(5, parseInt(g("a_sec"), 10) || 12)), clinic_id: g("a_cl") || null,
@@ -511,12 +569,12 @@ function startStaff() {
         <div>${o ? slip(o) : `<div class="panel"><h3>${tab === "nurse" ? "Pick a patient to triage" : "Type a ticket number or pick a patient"}</h3><p class="note">Emergencies are listed first. A red banner on the kiosk sends those patients straight to the nurse's desk.</p></div>`}</div></div>
       </main>`;
   }
-  const render = () => { root.innerHTML = !me ? loginPage() : tab === "ads" ? adsPage() : staffPage(); };
+  const render = () => { root.innerHTML = !me ? loginPage() : tab === "ads" ? adsPage() : tab === "admin" ? adminPage() : staffPage(); };
 
   async function load() {
     const { data, error } = await sb.from("checkins").select("*").eq("day", todayGY()).order("created_at");
     if (error) { live = false; msg = "Couldn't load the queue. Check your internet connection."; } else { rows = data; live = true; msg = ""; }
-    if (tab !== "ads") render();
+    if (tab !== "ads" && tab !== "admin") render();
   }
   async function boot(session) {
     if (!session) { me = null; render(); return; }
@@ -526,13 +584,13 @@ function startStaff() {
     if (!st && !adm) { loginErr = "This account is not linked to a clinic yet. Ask your clinic admin."; await sb.auth.signOut(); me = null; render(); return; }
     isStaff = !!st; isAdmin = !!adm;
     me = st || {full_name: session.user.email, role: "admin"};
-    tab = st ? (st.role === "doctor" ? "doctor" : "nurse") : "ads";
-    if (isAdmin) await loadAds();
+    tab = st ? (st.role === "doctor" ? "doctor" : "nurse") : "admin";
+    if (isAdmin) await Promise.all([loadAds(), loadAdmin()]);
     if (!isStaff) { render(); return; }
     const { data: c } = await sb.from("clinics").select("name").eq("id", st.clinic_id).maybeSingle(); clinic = c;
     await load();
     if (!channel) channel = sb.channel("checkins-live").on("postgres_changes", {event: "*", schema: "public", table: "checkins"}, () => load())
-      .subscribe(s => { live = s === "SUBSCRIBED"; if (tab !== "ads") render(); });
+      .subscribe(s => { live = s === "SUBSCRIBED"; if (tab !== "ads" && tab !== "admin") render(); });
   }
   async function update(patch) {
     const r = open(); if (!r) return;
@@ -554,6 +612,29 @@ function startStaff() {
       const n = parseInt(document.getElementById("no").value, 10), r = rows.find(x => x.ticket === n);
       if (r) { openId = r.id; msg = ""; } else msg = "No ticket " + (isNaN(n) ? "" : n) + " today.";
       render();
+    } else if (e.target.id === "fclinic") {
+      const name = document.getElementById("c_name").value.trim(), raw = document.getElementById("c_code").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (name.length < 2) { admMsg = "Add the clinic's name."; render(); return; }
+      if (raw && (raw.length < 3 || raw.length > 12)) { admMsg = "The short code needs 3 to 12 letters or numbers."; render(); return; }
+      const code = raw || makeCode(name);
+      if (adm.clinics.some(c => c.code === code)) { admMsg = "Another clinic already uses that short code."; render(); return; }
+      admBusy = true; admMsg = ""; render();
+      const { error } = await sb.from("clinics").insert({name, code}); admBusy = false;
+      if (error) { admMsg = "Couldn't add the clinic. Try a different short code."; render(); return; }
+      admOk = {title: "Clinic added", text: name + " is set up. Next, add a kiosk and staff logins below."}; await loadAdmin();
+    } else if (e.target.classList.contains("fkiosk")) {
+      const label = e.target.elements.label.value.trim(); if (!label) return;
+      admBusy = true; admMsg = ""; render();
+      const { error } = await sb.from("kiosks").insert({clinic_id: e.target.dataset.clinic, label}); admBusy = false;
+      if (error) { admMsg = "Couldn't add the kiosk."; render(); return; }
+      admOk = {title: "Kiosk added", text: "Open its kiosk link on the tablet to start using it."}; await loadAdmin();
+    } else if (e.target.classList.contains("fstaff")) {
+      const f = e.target.elements, email = f.email.value.trim(), password = genPw();
+      admBusy = true; admMsg = ""; render();
+      const r = await staffCall({action: "create", clinic_id: e.target.dataset.clinic, full_name: f.full_name.value.trim(), email, role: f.role.value, password});
+      admBusy = false;
+      if (!r.ok) { admMsg = r.error; render(); return; }
+      admOk = {title: "Login created", text: "Give these details to " + f.full_name.value.trim() + ". They sign in on the staff screen.", login: {email, password}}; await loadAdmin();
     } else if (e.target.id === "adform") {
       const a = readAdForm();
       if (!a.advertiser || !a.headline) { adMsg = "Add the advertiser's name and a headline."; render(); return; }
@@ -571,7 +652,20 @@ function startStaff() {
     if (t.id === "tn") { tab = "nurse"; render(); }
     else if (t.id === "td") { tab = "doctor"; render(); }
     else if (t.id === "ta") { tab = "ads"; delArm = null; render(); loadAds(); }
-    else if (t.id === "out") { await sb.auth.signOut(); if (channel) { sb.removeChannel(channel); channel = null; } me = null; rows = []; openId = null; isAdmin = isStaff = false; adsList = []; render(); }
+    else if (t.id === "tad") { tab = "admin"; armed = null; render(); loadAdmin(); }
+    else if (t.id === "okclose") { admOk = null; copied = ""; render(); }
+    else if (t.classList.contains("copy")) { try { await navigator.clipboard.writeText(t.dataset.copy.replace(/\\n/g, "\n")); copied = t.dataset.cid; } catch (er) { copied = ""; admMsg = "Couldn't copy. Press and hold the text to copy it instead."; } render(); }
+    else if (t.classList.contains("ktog")) { const k = adm.kiosks.find(x => x.id === t.dataset.id); if (!k) return;
+      const { error } = await sb.from("kiosks").update({active: !k.active}).eq("id", k.id); admMsg = error ? "Couldn't change that kiosk." : ""; await loadAdmin(); }
+    else if (t.classList.contains("sreset")) { const id = t.dataset.id; if (armed !== "r" + id) { armed = "r" + id; render(); return; }
+      armed = null; const p = genPw(), r = await staffCall({action: "reset_password", user_id: id, password: p}), who = adm.staff.find(x => x.user_id === id) || {};
+      if (!r.ok) { admMsg = r.error; render(); return; }
+      admMsg = ""; admOk = {title: "New password set", text: "Give the new password to " + (who.full_name || "them") + ". Their old one no longer works.", login: {email: who.email || "", password: p}}; render(); }
+    else if (t.classList.contains("sremove")) { const id = t.dataset.id; if (armed !== "d" + id) { armed = "d" + id; render(); return; }
+      armed = null; const r = await staffCall({action: "remove", user_id: id});
+      if (!r.ok) { admMsg = r.error; render(); return; }
+      admMsg = ""; admOk = {title: "Staff removed", text: "That login no longer works."}; await loadAdmin(); }
+    else if (t.id === "out") { await sb.auth.signOut(); if (channel) { sb.removeChannel(channel); channel = null; } me = null; rows = []; openId = null; isAdmin = isStaff = false; adsList = []; adm = {clinics: [], kiosks: [], staff: []}; admOk = null; render(); }
     else if (t.classList.contains("brksave")) { const inp = document.querySelector(`.brk[data-id="${CSS.escape(t.dataset.id)}"]`);
       const v = Math.min(300, Math.max(0, parseInt(inp && inp.value, 10) || 0));
       const { error } = await sb.from("clinics").update({ad_break_seconds: v}).eq("id", t.dataset.id);
