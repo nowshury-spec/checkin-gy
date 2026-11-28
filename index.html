@@ -96,6 +96,12 @@ td button{font:inherit;font-size:15px;min-height:40px;padding:0 14px;border-radi
 .lookup{display:flex;gap:10px;margin-bottom:16px}.lookup input{font-size:20px;font-weight:700;max-width:200px}
 .note{color:var(--mut);font-size:14px;margin-top:10px}
 .empty{color:var(--mut);padding:20px 0}
+#demobar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:8px max(3vw,16px);background:var(--asoft);color:var(--ink);font-size:15px}
+#demobar:empty{display:none}#demobar nav a{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--line);color:var(--ink);text-decoration:none;background:var(--bg)}
+#demobar nav a[aria-current=page]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.demohome{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-top:8px}
+.demohome a{display:flex;flex-direction:column;gap:8px;padding:24px;border-radius:20px;border:2px solid var(--line);color:var(--ink);text-decoration:none;background:var(--bg)}
+.demohome a:hover{border-color:var(--blue);background:var(--soft)}.demohome b{font-size:22px}.demohome span{color:var(--mut)}
 .live{display:inline-flex;align-items:center;gap:6px;color:var(--mut);font-size:14px}
 .live::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--grn)}
 .live.off::before{background:var(--red)}
@@ -136,6 +142,7 @@ td button{font:inherit;font-size:15px;min-height:40px;padding:0 14px;border-radi
 </style>
 </head>
 <body>
+<div id="demobar"></div>
 <div id="root"></div>
 <script>
 {
@@ -723,8 +730,84 @@ function startStaff() {
   sb.auth.getSession().then(({data}) => boot(data.session));
 }
 
+// ===================== FREE DEMO (no login, sample data in this browser only) =====================
+function demoClient() {
+  const KEY = "cgy-demo-v1", CLINIC = {id: "demo-clinic", name: "Demo Clinic — Georgetown", code: "DEMO1", ad_break_seconds: 20};
+  let mem = null;
+  const ago = m => new Date(Date.now() - m * 60000).toISOString();
+  const seed = () => { const mk = (ticket, mAgo, p, vitals = {}) => { const t = triage(p, vitals);
+      return {id: "demo-" + ticket, clinic_id: CLINIC.id, kiosk_id: "demo-kiosk", day: todayGY(), ticket, status: "waiting", level: t.lvl, flags: [...t.red, ...t.amber], patient: p, vitals, room: null, called_at: null, seen_at: null, created_at: ago(mAgo)}; };
+    return {day: todayGY(), next: 104, rows: [
+      mk(101, 22, {name: "Sample — Marlon P.", age: "54", sex: "Male", phone: "", eid: "", sym: {chest: ["Chest pain or pressure", "Hard to breathe"]}, side: {chest: "Left"}, ptype: {chest: "Stabbing"}, dur: "Today", trend: "Getting worse", pain: 8, tried: "No", triedWhat: "", cond: ["High blood pressure"], preg: "", allergy: "None", meds: "Amlodipine", smoke: "Yes", notes: "Started while walking to the bus."}),
+      mk(102, 15, {name: "Sample — Shanice R.", age: "29", sex: "Female", phone: "6001234", eid: "", sym: {head: ["Throbbing head pain"], eyes: ["Blurred vision"], general: ["Fever", "Body aches"]}, side: {eyes: "Both"}, ptype: {head: "Throbbing"}, dur: "1–3 days", trend: "Staying the same", pain: 6, tried: "Yes", triedWhat: "Panadol", cond: [], preg: "No", allergy: "Penicillin", meds: "", smoke: "No", notes: ""}, {t: "38.6"}),
+      mk(103, 6, {name: "Sample — Devon K.", age: "61", sex: "Male", phone: "", eid: "", sym: {feet: ["Foot sore that won't heal", "Swollen feet"], general: ["Blood sugar problems"]}, side: {feet: "Right"}, ptype: {}, dur: "1–4 weeks", trend: "Getting worse", pain: 4, tried: "Yes", triedWhat: "Salt water soaks", cond: ["Diabetes"], preg: "", allergy: "None", meds: "Metformin", smoke: "No", notes: ""})]}; };
+  const get = () => { let st = null; try { st = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+    if (!st && mem) st = mem; if (!st || st.day !== todayGY()) { st = seed(); put(st); } return st; };
+  const put = st => { mem = st; try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+  const ok = data => Promise.resolve({data, error: null});
+  function from(table) {
+    const f = [], b = {
+      select() { return b; }, order() { return b; }, gte() { return b; },
+      eq(k, v) { f.push([k, v]); return b; },
+      maybeSingle() { return ok(table === "staff" ? {full_name: "Dr. Demo", role: "doctor", clinic_id: CLINIC.id} : table === "clinics" ? {name: CLINIC.name} : null); },
+      update(patch) { return {eq(k, v) { const st = get(), r = st.rows.find(x => x[k] === v);
+        if (r) { if (patch.status === "called" && r.status !== "called") r.called_at = new Date().toISOString();
+          if (patch.status === "seen" && r.status !== "seen") r.seen_at = new Date().toISOString(); Object.assign(r, patch); put(st); }
+        return ok(null); }}; },
+      then(res, rej) { const rows = table === "checkins" ? get().rows.filter(r => f.every(([k, v]) => r[k] === v)) : [];
+        return ok(JSON.parse(JSON.stringify(rows))).then(res, rej); }
+    };
+    return b;
+  }
+  function rpc(name, a = {}) {
+    const st = get();
+    if (name === "is_platform_admin") return ok(false);
+    if (name === "kiosk_info") return ok([{clinic_name: CLINIC.name, kiosk_label: "Demo kiosk"}]);
+    if (name === "kiosk_check_in") { const lvl = Math.max(1, Math.min(3, +a.p_level || 3)), ticket = st.next++;
+      st.rows.push({id: "demo-" + ticket, clinic_id: CLINIC.id, kiosk_id: "demo-kiosk", day: todayGY(), ticket, status: "waiting", level: lvl, flags: (a.p_flags || []).slice(0, 30), patient: a.p_patient, vitals: {}, room: null, called_at: null, seen_at: null, created_at: new Date().toISOString()});
+      put(st); const ahead = st.rows.filter(r => r.status === "waiting" && r.level <= lvl && r.ticket !== ticket).length;
+      return ok([{ticket, level: lvl, ahead}]); }
+    if (name === "display_board") { const called = st.rows.filter(r => r.status === "called").sort((x, y) => new Date(y.called_at) - new Date(x.called_at)).slice(0, 8).map(r => ({ticket: r.ticket, room: r.room, called_at: r.called_at}));
+      return ok({clinic: CLINIC.name, ad_break: 20, called, waiting: st.rows.filter(r => r.status === "waiting").length,
+        ads: [{id: "demo-ad", advertiser: "Health tip", headline: "Stop dengue at home", body: "Empty standing water around your yard every week.", contact: null, theme: "green", seconds: 10}]}); }
+    return ok(null);
+  }
+  return {
+    rpc, from,
+    auth: {getSession: () => ok({session: {user: {id: "demo", email: "demo"}}}), signOut: () => { location.href = "?demo=1"; return new Promise(() => {}); }, signInWithPassword: () => ok({session: null})},
+    channel: () => { const c = {on() { return c; }, subscribe(cb) { setTimeout(() => cb && cb("SUBSCRIBED"), 0); return c; }}; return c; },
+    removeChannel() {}, functions: {invoke: () => Promise.resolve({data: null, error: {context: {json: async () => ({error: "Not available in the demo."})}}})},
+    reset() { put(seed()); }
+  };
+}
+function demoBar(view) {
+  const bar = document.getElementById("demobar"), link = (v, label) => `<a href="?demo=${v}" ${view === v ? 'aria-current="page"' : ""}>${label}</a>`;
+  bar.innerHTML = `<span><b>Free demo</b> · sample data only, nothing you type leaves this device</span>
+    <nav style="display:flex;gap:6px;flex-wrap:wrap">${link("1", "Start")}${link("kiosk", "Patient kiosk")}${link("staff", "Doctor & nurse")}${link("tv", "Waiting-room TV")}<a href="#" id="demoreset">Reset</a></nav>`;
+  bar.addEventListener("click", e => { if (e.target.id === "demoreset") { e.preventDefault(); sb.reset(); location.reload(); } });
+}
+function startDemoHome() {
+  root.innerHTML = `<header><div class="brand"><i></i>CheckIn GY <small>Free demo</small></div></header><main>
+    <h1>See how CheckIn GY works</h1><p class="sub">No sign-in needed. Try each screen with sample patients. For the full experience, open the patient kiosk and the doctor screen in two separate tabs.</p>
+    <div class="demohome">
+      <a href="?demo=kiosk"><b>1. Patient kiosk</b><span>Check in as a pretend patient: tap where it hurts, answer a few questions and get a ticket number.</span></a>
+      <a href="?demo=staff"><b>2. Doctor &amp; nurse screen</b><span>See the live queue sorted by urgency, record vital signs, and open a patient's summary before they walk in.</span></a>
+      <a href="?demo=tv"><b>3. Waiting-room TV</b><span>Ticket numbers called out loud, with short health messages between calls.</span></a>
+    </div>
+    <p class="note" style="margin-top:22px">This demo runs only in your browser with made-up patients. It is not connected to any real clinic.</p></main>`;
+}
+
 // ===== Router =====
 (async () => {
+  const DEMO = Q.get("demo");
+  if (DEMO) {
+    sb = demoClient(); demoBar(DEMO);
+    if (DEMO === "kiosk") startKiosk("demo");
+    else if (DEMO === "tv") startDisplay("DEMO1");
+    else if (DEMO === "staff") startStaff();
+    else startDemoHome();
+    return;
+  }
   if (SITE) {
     const { data, error } = await sb.rpc("resolve_site", {p_code: SITE});
     if (error || !data) { root.innerHTML = '<div class="card"><h2>This link isn\'t active</h2><p>Ask your CheckIn GY administrator for the right link for your hospital.</p></div>'; return; }
