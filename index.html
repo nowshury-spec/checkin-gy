@@ -112,6 +112,22 @@ td button{font:inherit;font-size:15px;min-height:40px;padding:0 14px;border-radi
 .prev li{display:flex;justify-content:space-between;background:rgba(255,255,255,.1);border-radius:14px;padding:12px 20px;font-size:clamp(22px,2.6vw,38px);font-weight:700}
 .tvfoot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:14px 4vw;border-top:1px solid rgba(255,255,255,.15);font-size:clamp(16px,1.6vw,24px)}
 .tv .pill{color:#fff;border-color:rgba(255,255,255,.4)}
+.tvside{display:grid;gap:clamp(16px,2.4vw,36px);align-content:center}
+.ad{border-radius:24px;padding:clamp(18px,2.4vw,36px);min-height:clamp(150px,20vw,290px);display:flex;flex-direction:column;justify-content:center;gap:clamp(6px,.8vw,12px);box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.ad.anim{animation:adin .6s ease-out}@keyframes adin{from{opacity:0;transform:translateY(10px)}}
+.ad .lbl{font-size:clamp(11px,.9vw,14px);opacity:.75}
+.ad h3{margin:0;font-size:clamp(22px,2.8vw,46px);line-height:1.1;text-wrap:balance}
+.ad p{margin:0;font-size:clamp(15px,1.7vw,26px);line-height:1.35}
+.ad .ct{font-weight:700;font-size:clamp(15px,1.6vw,24px)}
+.ad.t-gold{background:#e3c35a;color:#2a1f04}.ad.t-white{background:#fff;color:#13171b}.ad.t-green{background:#1d6b3e;color:#fff}
+.ad.t-blue{background:#1f4fa8;color:#fff}.ad.t-red{background:#a32020;color:#fff}.ad.t-dark{background:#1b1b1b;color:#fff}
+.adgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
+.adlist{display:grid;gap:12px}
+.adrow{border:1.5px solid var(--line);border-radius:16px;padding:14px;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px;align-items:center}
+.adrow .ad{min-height:0;padding:14px 16px;border-radius:14px;box-shadow:none}.adrow .ad h3{font-size:18px}.adrow .ad p,.adrow .ad .ct{font-size:14px}
+.adrow .meta{font-size:14px;color:var(--mut);display:grid;gap:4px}.adrow .meta b{color:var(--ink);font-size:16px}
+.adprev .ad{min-height:200px}.adprev .ad h3{font-size:30px}.adprev .ad p,.adprev .ad .ct{font-size:18px}
+@media(max-width:900px){.adgrid,.adrow{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:900px){.split{grid-template-columns:minmax(0,1fr)}.slip{position:static}}
 @media(max-width:700px){.tvmain{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.mapwrap{grid-template-columns:minmax(0,1fr)}.body{max-width:320px;margin:0 auto;width:100%}.pain{grid-template-columns:repeat(6,minmax(0,1fr))}dl{grid-template-columns:minmax(0,1fr)}dt{margin-top:6px}.lookup input{max-width:none}}
@@ -218,7 +234,7 @@ function startKiosk(key) {
       <div class="row"><div><label for="nm">Full name</label><input id="nm" autocomplete="off" value="${esc(cur.name)}"></div>
       <div><label for="ag">Age</label><input id="ag" inputmode="numeric" maxlength="3" value="${esc(cur.age)}"></div>
       <div><label for="sx">Sex</label><select id="sx"><option value="">Choose</option>${["Female","Male"].map(s => `<option ${cur.sex===s?"selected":""}>${s}</option>`).join("")}</select></div></div>
-      <div class="row"><div><label for="ph">Phone (optional)</label><input id="ph" inputmode="tel" autocomplete="off" value="${esc(cur.phone)}"></div>
+      <div class="row"><div><label for="ph">Phone / WhatsApp (optional)</label><input id="ph" inputmode="tel" autocomplete="off" value="${esc(cur.phone)}"><p class="note" style="margin:6px 0 0">We can message you when it's your turn.</p></div>
       <div><label for="ei">eHealth or ID number (optional)</label><input id="ei" autocomplete="off" value="${esc(cur.eid)}"></div></div>
       <div class="btns"><button class="btn" id="next">Next</button></div>`;
     if (step === 1) {
@@ -307,21 +323,39 @@ function startKiosk(key) {
 // ===================== WAITING-ROOM DISPLAY =====================
 function startDisplay(code) {
   let board = null, lastKey = "", sound = false, flash = false, failed = false;
+  let adIdx = 0, adTimer = null, adSig = "", shownAd = "";
+  const ads = () => (board && board.ads) || [];
+  function nextAd(first) {
+    clearTimeout(adTimer);
+    const list = ads(); if (!list.length) { render(); return; }
+    if (!first) adIdx = (adIdx + 1) % list.length;
+    if (adIdx >= list.length) adIdx = 0;
+    const a = list[adIdx];
+    sb.rpc("log_ad_play", {p_code: code, p_ad: a.id}).then(() => {}, () => {});
+    render();
+    adTimer = setTimeout(() => nextAd(false), Math.max(5, +a.seconds || 12) * 1000);
+  }
+  const adCard = (a, anim) => `<div class="ad t-${esc(a.theme || "gold")}${anim ? " anim" : ""}"><span class="lbl">Advertisement · ${esc(a.advertiser)}</span><h3>${esc(a.headline)}</h3>${a.body ? `<p>${esc(a.body)}</p>` : ""}${a.contact ? `<span class="ct">${esc(a.contact)}</span>` : ""}</div>`;
   const speak = (n, room) => { if (!sound) return;
     try { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.setValueAtTime(.2, a.currentTime); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + .8); o.start(); o.stop(a.currentTime + .8); } catch(e) {}
     try { const u = new SpeechSynthesisUtterance("Number " + n + (room ? ", please go to " + room : "")); speechSynthesis.speak(u); } catch(e) {} };
   function render() {
-    const c = board ? board.called : [], now = c[0], prev = c.slice(1, 6);
+    const c = board ? board.called : [], now = c[0], list = ads(), ad = list.length ? list[adIdx % list.length] : null;
+    const prev = c.slice(1, ad ? 4 : 6), adKey = ad ? ad.id + "|" + adIdx : "", anim = adKey !== shownAd; shownAd = adKey;
     root.innerHTML = `<div class="tv"><header><div class="brand"><i></i>CheckIn GY <small>${esc(board ? board.clinic : "")}</small></div>
       <nav>${sound ? "" : `<button class="pill" id="snd">Tap to turn on sound</button>`}</nav></header>
       <div class="tvmain"><div class="now${flash ? " flash" : ""}">${now ? `<div class="lab">Now calling</div><div class="big">${esc(now.ticket)}</div>${now.room ? `<div class="room">${esc(now.room)}</div>` : ""}` : `<div class="lab">${failed ? "Reconnecting…" : "Welcome. Please check in at the kiosk."}</div>`}</div>
-      <div class="prev"><h2>Recently called</h2>${prev.length ? `<ol>${prev.map(x => `<li><span>${esc(x.ticket)}</span><span>${esc(x.room || "")}</span></li>`).join("")}</ol>` : `<p style="opacity:.7">—</p>`}</div></div>
+      <div class="tvside"><div class="prev"><h2>Recently called</h2>${prev.length ? `<ol>${prev.map(x => `<li><span>${esc(x.ticket)}</span><span>${esc(x.room || "")}</span></li>`).join("")}</ol>` : `<p style="opacity:.7">—</p>`}</div>
+      ${ad ? adCard(ad, anim) : ""}</div></div>
       <div class="tvfoot"><span>${board ? esc(board.waiting) + " waiting" : ""}</span><span>${new Date().toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</span></div></div>`;
   }
   async function poll() {
     const { data, error } = await sb.rpc("display_board", {p_code: code});
     failed = !!error || !data;
-    if (data) { board = data; const top = data.called[0], k = top ? top.ticket + "|" + top.called_at : "";
+    if (data) { board = data; if (!Array.isArray(board.ads)) board.ads = [];
+      const sig = board.ads.map(a => a.id + a.seconds).join(",");
+      if (sig !== adSig) { adSig = sig; adIdx = 0; nextAd(true); }
+      const top = data.called[0], k = top ? top.ticket + "|" + top.called_at : "";
       if (k && lastKey && k !== lastKey) { flash = true; speak(top.ticket, top.room); setTimeout(() => { flash = false; render(); }, 3200); }
       lastKey = k; }
     render();
@@ -333,6 +367,70 @@ function startDisplay(code) {
 // ===================== STAFF (NURSE + DOCTOR) =====================
 function startStaff() {
   let me = null, clinic = null, rows = [], tab = "nurse", openId = null, live = true, msg = "", loginErr = "", busy = false, channel = null;
+  let isAdmin = false, isStaff = false, adsList = [], playsToday = {}, plays30 = {}, clinicsAll = [], delArm = null, adMsg = "", adSaving = false;
+  const THEMES = [["gold","Gold"],["white","White"],["green","Green"],["blue","Blue"],["red","Red"],["dark","Black"]];
+  const dayOffset = n => { const d = new Date(todayGY() + "T12:00:00"); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  const adCardHtml = a => `<div class="ad t-${esc(a.theme || "gold")}"><span class="lbl">Advertisement · ${esc(a.advertiser || "Advertiser")}</span><h3>${esc(a.headline || "Your headline here")}</h3>${a.body ? `<p>${esc(a.body)}</p>` : ""}${a.contact ? `<span class="ct">${esc(a.contact)}</span>` : ""}</div>`;
+  const navHtml = () => `<header><div class="brand"><i></i>CheckIn GY <small>${esc(tab === "ads" ? "Ads manager" : clinic ? clinic.name : "")}</small></div>
+      <nav>${isStaff ? `<button class="pill" id="tn" aria-pressed="${tab==="nurse"}">Nurse triage</button><button class="pill" id="td" aria-pressed="${tab==="doctor"}">Doctor</button>` : ""}
+      ${isAdmin ? `<button class="pill" id="ta" aria-pressed="${tab==="ads"}">TV ads</button>` : ""}
+      ${isStaff && tab !== "ads" ? `<span class="live${live ? "" : " off"}">${live ? "Live" : "Offline"}</span>` : ""}
+      <span style="color:var(--mut);font-size:15px">${esc(me.full_name)}</span><button class="pill" id="out">Sign out</button></nav></header>`;
+
+  async function loadAds() {
+    const since = dayOffset(-29), today = todayGY();
+    const [a, p, c] = await Promise.all([
+      sb.from("ads").select("*").order("created_at", {ascending: false}),
+      sb.from("ad_plays").select("ad_id, day, plays").gte("day", since),
+      sb.from("clinics").select("id, name").order("name")]);
+    if (a.error) { adMsg = "Couldn't load ads. Check your internet connection."; render(); return; }
+    adsList = a.data || []; clinicsAll = c.data || []; playsToday = {}; plays30 = {};
+    for (const x of p.data || []) { plays30[x.ad_id] = (plays30[x.ad_id] || 0) + x.plays; if (x.day === today) playsToday[x.ad_id] = (playsToday[x.ad_id] || 0) + x.plays; }
+    render();
+  }
+  const adStatus = a => { const t = todayGY();
+    if (!a.active) return ["Paused", "tag"]; if (a.starts_on > t) return ["Starts " + a.starts_on, "tag"];
+    if (a.ends_on && a.ends_on < t) return ["Ended", "tag"]; return ["Showing", "tag called"]; };
+  function adsPage() {
+    const total30 = Object.values(plays30).reduce((s, n) => s + n, 0), showing = adsList.filter(a => adStatus(a)[0] === "Showing").length;
+    const where = a => a.clinic_id ? ((clinicsAll.find(c => c.id === a.clinic_id) || {}).name || "One clinic") : "All clinics";
+    return `${navHtml()}<main class="wide">
+      <h1>TV ads</h1><p class="sub">Ads rotate under the ticket numbers on every waiting-room TV. Each showing is counted so you can bill advertisers.</p>
+      <div class="stats"><div><b>${showing}</b><span>ads showing now</span></div><div><b>${adsList.length}</b><span>ads in total</span></div><div><b>${total30.toLocaleString()}</b><span>showings, last 30 days</span></div></div>
+      ${adMsg ? `<div class="err">${esc(adMsg)}</div>` : ""}
+      <div class="adgrid">
+        <form id="adform" class="panel" style="margin:0"><h3>New ad</h3>
+          <div class="row" style="margin-bottom:12px"><div><label for="a_adv">Advertiser</label><input id="a_adv" maxlength="80" required placeholder="Business name"></div>
+          <div><label for="a_ct">Contact line (optional)</label><input id="a_ct" maxlength="80" placeholder="Phone, address or website"></div></div>
+          <div style="margin-bottom:12px"><label for="a_hl">Headline</label><input id="a_hl" maxlength="90" required placeholder="Short and big, under 8 words"></div>
+          <div style="margin-bottom:12px"><label for="a_body">Message (optional)</label><textarea id="a_body" rows="2" maxlength="200" placeholder="One or two short sentences"></textarea></div>
+          <div class="row" style="margin-bottom:12px"><div><label for="a_th">Colour</label><select id="a_th">${THEMES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
+          <div><label for="a_sec">Seconds on screen</label><input id="a_sec" type="number" min="5" max="60" value="12"></div>
+          <div><label for="a_cl">Show at</label><select id="a_cl"><option value="">All clinics</option>${clinicsAll.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select></div></div>
+          <div class="row" style="margin-bottom:4px"><div><label for="a_st">Start date</label><input id="a_st" type="date" value="${todayGY()}" required></div>
+          <div><label for="a_en">End date (optional)</label><input id="a_en" type="date"></div></div>
+          <div class="btns" style="margin-top:14px"><button class="btn" ${adSaving ? "disabled" : ""}>${adSaving ? "Saving…" : "Add ad"}</button></div>
+        </form>
+        <div><p class="sec">Preview on the TV</p><div class="adprev" id="adprev">${adCardHtml({theme: "gold"})}</div>
+        <p class="note">Keep headlines short: patients read them from across the room.</p></div>
+      </div>
+      <h2 style="margin-top:32px">Your ads</h2>
+      ${adsList.length ? `<div class="adlist">${adsList.map(a => { const [s, cls] = adStatus(a);
+        return `<div class="adrow">${adCardHtml(a)}<div class="meta"><div><span class="${cls}">${esc(s)}</span></div>
+          <div>${esc(where(a))} · ${esc(a.seconds)}s · from ${esc(a.starts_on)}${a.ends_on ? " to " + esc(a.ends_on) : ""}</div>
+          <div>Shown today: <b>${(playsToday[a.id] || 0).toLocaleString()}</b> · last 30 days: <b>${(plays30[a.id] || 0).toLocaleString()}</b></div>
+          <div class="act" style="margin-top:6px"><button class="btn sm ghost adtog" data-id="${esc(a.id)}">${a.active ? "Pause" : "Resume"}</button>
+          <button class="btn sm ${delArm === a.id ? "red" : "ghost"} addel" data-id="${esc(a.id)}">${delArm === a.id ? "Tap again to delete" : "Delete"}</button></div></div></div>`; }).join("")}</div>`
+        : `<p class="empty">No ads yet. Add your first one above.</p>`}
+      <p class="note">Tip: charge advertisers a monthly fee per clinic, and use the showing counts as proof of how often their ad ran.</p>
+      </main>`;
+  }
+  const readAdForm = () => { const g = id => (document.getElementById(id) || {}).value || "";
+    return {advertiser: g("a_adv").trim(), headline: g("a_hl").trim(), body: g("a_body").trim() || null, contact: g("a_ct").trim() || null,
+      theme: g("a_th") || "gold", seconds: Math.min(60, Math.max(5, parseInt(g("a_sec"), 10) || 12)), clinic_id: g("a_cl") || null,
+      starts_on: g("a_st") || todayGY(), ends_on: g("a_en") || null}; };
+  root.addEventListener("input", e => { if (tab === "ads" && e.target.closest("#adform")) { const pv = document.getElementById("adprev"); if (pv) pv.innerHTML = adCardHtml(readAdForm()); } });
+  root.addEventListener("change", e => { if (tab === "ads" && e.target.closest("#adform")) { const pv = document.getElementById("adprev"); if (pv) pv.innerHTML = adCardHtml(readAdForm()); } });
   const levelOf = r => r.level, open = () => rows.find(r => r.id === openId);
   const sortQ = a => a.slice().sort((x, y) => x.level - y.level || new Date(x.created_at) - new Date(y.created_at));
 
@@ -376,6 +474,7 @@ function startStaff() {
         <select id="room" aria-label="Room">${ROOMS.map(x => `<option ${r.room === x || (!r.room && x === (tab === "nurse" ? "Triage" : "Room 1")) ? "selected" : ""}>${x}</option>`).join("")}</select>
         <button class="btn sm" id="call">${r.status === "called" ? "Call again" : "Call to room"}</button>
         <button class="btn sm grn" id="seen">Mark seen</button>
+        ${p.phone ? `<button class="btn sm ghost" id="wa">WhatsApp: your turn</button>` : ""}
         ${r.status !== "waiting" ? `<button class="btn sm ghost" id="wait">Back to waiting</button>` : ""}
         <button class="btn sm ghost" id="left">Left without being seen</button></div>
       <p class="note">Patient-reported intake with automatic sorting. Not a diagnosis; clinical judgement decides.</p></div></div>`;
@@ -391,10 +490,7 @@ function startStaff() {
         return `<tr class="${r.id === openId ? "open" : ""}"><td><b>${esc(r.ticket)}</b></td><td>${esc(p.name || "No name")}${p.age ? ", " + esc(p.age) : ""}</td><td>${esc(main)}</td>
         <td><span class="tag L${r.level}">${LV[r.level]}</span>${r.status === "called" ? ` <span class="tag called">${esc(r.room || "Called")}</span>` : ""}</td><td class="r">${minsSince(r.created_at)} min</td><td><button class="op" data-id="${esc(r.id)}">Open</button></td></tr>`; }).join("")}
       </tbody></table>` : `<p class="empty">No one is waiting right now. New check-ins appear here automatically.</p>`;
-    return `<header><div class="brand"><i></i>CheckIn GY <small>${esc(clinic ? clinic.name : "")}</small></div>
-      <nav><button class="pill" id="tn" aria-pressed="${tab==="nurse"}">Nurse triage</button><button class="pill" id="td" aria-pressed="${tab==="doctor"}">Doctor</button>
-      <span class="live${live ? "" : " off"}">${live ? "Live" : "Offline"}</span>
-      <span style="color:var(--mut);font-size:15px">${esc(me.full_name)}</span><button class="pill" id="out">Sign out</button></nav></header>
+    return `${navHtml()}
       <main class="wide">
       <div class="stats"><div><b>${active.length}</b><span>waiting now</span></div><div><b style="color:var(--red)">${n(1)}</b><span>emergency</span></div><div><b style="color:var(--amb)">${n(2)}</b><span>urgent</span></div><div><b>${avg} min</b><span>average wait</span></div><div><b>${seen}</b><span>seen today</span></div></div>
       ${msg ? `<div class="err">${esc(msg)}</div>` : ""}
@@ -404,22 +500,28 @@ function startStaff() {
         <div>${o ? slip(o) : `<div class="panel"><h3>${tab === "nurse" ? "Pick a patient to triage" : "Type a ticket number or pick a patient"}</h3><p class="note">Emergencies are listed first. A red banner on the kiosk sends those patients straight to the nurse's desk.</p></div>`}</div></div>
       </main>`;
   }
-  const render = () => { root.innerHTML = me ? staffPage() : loginPage(); };
+  const render = () => { root.innerHTML = !me ? loginPage() : tab === "ads" ? adsPage() : staffPage(); };
 
   async function load() {
     const { data, error } = await sb.from("checkins").select("*").eq("day", todayGY()).order("created_at");
     if (error) { live = false; msg = "Couldn't load the queue. Check your internet connection."; } else { rows = data; live = true; msg = ""; }
-    render();
+    if (tab !== "ads") render();
   }
   async function boot(session) {
     if (!session) { me = null; render(); return; }
-    const { data: st } = await sb.from("staff").select("full_name, role, clinic_id").eq("user_id", session.user.id).maybeSingle();
-    if (!st) { loginErr = "This account is not linked to a clinic yet. Ask your clinic admin."; await sb.auth.signOut(); me = null; render(); return; }
-    me = st; tab = st.role === "doctor" ? "doctor" : "nurse";
+    const [{ data: st }, { data: adm }] = await Promise.all([
+      sb.from("staff").select("full_name, role, clinic_id").eq("user_id", session.user.id).maybeSingle(),
+      sb.rpc("is_platform_admin")]);
+    if (!st && !adm) { loginErr = "This account is not linked to a clinic yet. Ask your clinic admin."; await sb.auth.signOut(); me = null; render(); return; }
+    isStaff = !!st; isAdmin = !!adm;
+    me = st || {full_name: session.user.email, role: "admin"};
+    tab = st ? (st.role === "doctor" ? "doctor" : "nurse") : "ads";
+    if (isAdmin) await loadAds();
+    if (!isStaff) { render(); return; }
     const { data: c } = await sb.from("clinics").select("name").eq("id", st.clinic_id).maybeSingle(); clinic = c;
     await load();
     if (!channel) channel = sb.channel("checkins-live").on("postgres_changes", {event: "*", schema: "public", table: "checkins"}, () => load())
-      .subscribe(s => { live = s === "SUBSCRIBED"; render(); });
+      .subscribe(s => { live = s === "SUBSCRIBED"; if (tab !== "ads") render(); });
   }
   async function update(patch) {
     const r = open(); if (!r) return;
@@ -441,6 +543,15 @@ function startStaff() {
       const n = parseInt(document.getElementById("no").value, 10), r = rows.find(x => x.ticket === n);
       if (r) { openId = r.id; msg = ""; } else msg = "No ticket " + (isNaN(n) ? "" : n) + " today.";
       render();
+    } else if (e.target.id === "adform") {
+      const a = readAdForm();
+      if (!a.advertiser || !a.headline) { adMsg = "Add the advertiser's name and a headline."; render(); return; }
+      if (a.ends_on && a.ends_on < a.starts_on) { adMsg = "The end date is before the start date."; render(); return; }
+      adSaving = true; adMsg = ""; render();
+      const { error } = await sb.from("ads").insert(a);
+      adSaving = false;
+      if (error) { adMsg = "Couldn't save the ad. Try again."; render(); return; }
+      await loadAds();
     }
   });
   root.addEventListener("click", async e => {
@@ -448,7 +559,18 @@ function startStaff() {
     const r = open();
     if (t.id === "tn") { tab = "nurse"; render(); }
     else if (t.id === "td") { tab = "doctor"; render(); }
-    else if (t.id === "out") { await sb.auth.signOut(); if (channel) { sb.removeChannel(channel); channel = null; } me = null; rows = []; openId = null; render(); }
+    else if (t.id === "ta") { tab = "ads"; delArm = null; render(); loadAds(); }
+    else if (t.id === "out") { await sb.auth.signOut(); if (channel) { sb.removeChannel(channel); channel = null; } me = null; rows = []; openId = null; isAdmin = isStaff = false; adsList = []; render(); }
+    else if (t.classList.contains("adtog")) { const a = adsList.find(x => x.id === t.dataset.id); if (!a) return;
+      const { error } = await sb.from("ads").update({active: !a.active}).eq("id", a.id); if (error) adMsg = "Couldn't change that ad."; await loadAds(); }
+    else if (t.classList.contains("addel")) { if (delArm !== t.dataset.id) { delArm = t.dataset.id; render(); return; }
+      delArm = null; const { error } = await sb.from("ads").delete().eq("id", t.dataset.id); if (error) adMsg = "Couldn't delete that ad."; await loadAds(); }
+    else if (t.id === "wa") { const p = (r && r.patient) || {}; let d = String(p.phone || "").replace(/\D/g, "");
+      if (d.length === 7) d = "592" + d; if (d.length < 7) { msg = "That phone number looks incomplete."; render(); return; }
+      const room = (document.getElementById("room") || {}).value || r.room || "the front desk";
+      const first = String(p.name || "").trim().split(/\s+/)[0];
+      const text = `Hello${first ? " " + first : ""}, this is ${clinic ? clinic.name : "the clinic"}. Ticket ${r.ticket}: it's your turn. Please come to ${room} now.`;
+      window.open("https://wa.me/" + d + "?text=" + encodeURIComponent(text), "_blank", "noopener"); }
     else if (t.classList.contains("op")) { openId = t.dataset.id; render(); if (innerWidth < 900) document.querySelector(".slip")?.scrollIntoView({block: "start"}); }
     else if (!r) return;
     else if (t.classList.contains("setlvl")) update({level: +t.dataset.l});
@@ -462,7 +584,7 @@ function startStaff() {
     else if (t.id === "wait") update({status: "waiting", room: null});
     else if (t.id === "left") { await update({status: "left"}); openId = null; render(); }
   });
-  setInterval(() => { if (me) load(); }, 30000);
+  setInterval(() => { if (me && isStaff) load(); }, 30000);
   render();
   sb.auth.getSession().then(({data}) => boot(data.session));
 }
