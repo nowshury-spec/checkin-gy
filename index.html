@@ -323,24 +323,29 @@ function startKiosk(key) {
 // ===================== WAITING-ROOM DISPLAY =====================
 function startDisplay(code) {
   let board = null, lastKey = "", sound = false, flash = false, failed = false;
-  let adIdx = 0, adTimer = null, adSig = "", shownAd = "";
+  // Ads share the screen: each ad shows, then a break with no ad. A new call pauses ads for 30 seconds.
+  const CALL_PAUSE = 30;
+  let adIdx = 0, adTimer = null, adSig = "", shownAd = "", adOn = false, holdUntil = 0;
   const ads = () => (board && board.ads) || [];
-  function nextAd(first) {
-    clearTimeout(adTimer);
-    const list = ads(); if (!list.length) { render(); return; }
-    if (!first) adIdx = (adIdx + 1) % list.length;
+  const breakSecs = () => Math.max(0, Math.min(300, board && board.ad_break != null ? +board.ad_break : 20));
+  const later = (fn, secs) => { clearTimeout(adTimer); adTimer = setTimeout(fn, Math.max(1, secs) * 1000); };
+  function showAd(advance) {
+    const list = ads(); if (!list.length) { adOn = false; clearTimeout(adTimer); render(); return; }
+    const wait = (holdUntil - Date.now()) / 1000;
+    if (wait > 0) { adOn = false; render(); later(() => showAd(advance), wait + 0.2); return; }
+    if (advance) adIdx = (adIdx + 1) % list.length;
     if (adIdx >= list.length) adIdx = 0;
-    const a = list[adIdx];
+    const a = list[adIdx]; adOn = true;
     sb.rpc("log_ad_play", {p_code: code, p_ad: a.id}).then(() => {}, () => {});
     render();
-    adTimer = setTimeout(() => nextAd(false), Math.max(5, +a.seconds || 12) * 1000);
+    later(() => { const br = breakSecs(); if (br > 0) { adOn = false; render(); later(() => showAd(true), br); } else showAd(true); }, Math.max(5, +a.seconds || 12));
   }
   const adCard = (a, anim) => `<div class="ad t-${esc(a.theme || "gold")}${anim ? " anim" : ""}"><span class="lbl">Advertisement · ${esc(a.advertiser)}</span><h3>${esc(a.headline)}</h3>${a.body ? `<p>${esc(a.body)}</p>` : ""}${a.contact ? `<span class="ct">${esc(a.contact)}</span>` : ""}</div>`;
   const speak = (n, room) => { if (!sound) return;
     try { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.setValueAtTime(.2, a.currentTime); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + .8); o.start(); o.stop(a.currentTime + .8); } catch(e) {}
     try { const u = new SpeechSynthesisUtterance("Number " + n + (room ? ", please go to " + room : "")); speechSynthesis.speak(u); } catch(e) {} };
   function render() {
-    const c = board ? board.called : [], now = c[0], list = ads(), ad = list.length ? list[adIdx % list.length] : null;
+    const c = board ? board.called : [], now = c[0], list = ads(), ad = adOn && list.length ? list[adIdx % list.length] : null;
     const prev = c.slice(1, ad ? 4 : 6), adKey = ad ? ad.id + "|" + adIdx : "", anim = adKey !== shownAd; shownAd = adKey;
     root.innerHTML = `<div class="tv"><header><div class="brand"><i></i>CheckIn GY <small>${esc(board ? board.clinic : "")}</small></div>
       <nav>${sound ? "" : `<button class="pill" id="snd">Tap to turn on sound</button>`}</nav></header>
@@ -354,9 +359,9 @@ function startDisplay(code) {
     failed = !!error || !data;
     if (data) { board = data; if (!Array.isArray(board.ads)) board.ads = [];
       const sig = board.ads.map(a => a.id + a.seconds).join(",");
-      if (sig !== adSig) { adSig = sig; adIdx = 0; nextAd(true); }
+      if (sig !== adSig) { adSig = sig; adIdx = 0; showAd(false); }
       const top = data.called[0], k = top ? top.ticket + "|" + top.called_at : "";
-      if (k && lastKey && k !== lastKey) { flash = true; speak(top.ticket, top.room); setTimeout(() => { flash = false; render(); }, 3200); }
+      if (k && lastKey && k !== lastKey) { holdUntil = Date.now() + CALL_PAUSE * 1000; adOn = false; later(() => showAd(true), CALL_PAUSE + 0.2); flash = true; speak(top.ticket, top.room); setTimeout(() => { flash = false; render(); }, 3200); }
       lastKey = k; }
     render();
   }
@@ -382,7 +387,7 @@ function startStaff() {
     const [a, p, c] = await Promise.all([
       sb.from("ads").select("*").order("created_at", {ascending: false}),
       sb.from("ad_plays").select("ad_id, day, plays").gte("day", since),
-      sb.from("clinics").select("id, name").order("name")]);
+      sb.from("clinics").select("id, name, ad_break_seconds").order("name")]);
     if (a.error) { adMsg = "Couldn't load ads. Check your internet connection."; render(); return; }
     adsList = a.data || []; clinicsAll = c.data || []; playsToday = {}; plays30 = {};
     for (const x of p.data || []) { plays30[x.ad_id] = (plays30[x.ad_id] || 0) + x.plays; if (x.day === today) playsToday[x.ad_id] = (playsToday[x.ad_id] || 0) + x.plays; }
@@ -398,6 +403,12 @@ function startStaff() {
       <h1>TV ads</h1><p class="sub">Ads rotate under the ticket numbers on every waiting-room TV. Each showing is counted so you can bill advertisers.</p>
       <div class="stats"><div><b>${showing}</b><span>ads showing now</span></div><div><b>${adsList.length}</b><span>ads in total</span></div><div><b>${total30.toLocaleString()}</b><span>showings, last 30 days</span></div></div>
       ${adMsg ? `<div class="err">${esc(adMsg)}</div>` : ""}
+      <div class="panel"><h3>Screen time</h3><p class="note" style="margin:0 0 12px">After each ad, the TV goes back to showing only ticket numbers for this many seconds. Ads also stop for 30 seconds every time a number is called.</p>
+        ${clinicsAll.map(c => { const br = c.ad_break_seconds ?? 20, live = adsList.filter(a => a.active), avg = live.length ? live.reduce((t, a) => t + a.seconds, 0) / live.length : 12, pct = Math.round(avg / (avg + br) * 100);
+          return `<div class="act" style="margin-bottom:10px"><b style="min-width:12em">${esc(c.name)}</b>
+          <label style="margin:0;font-weight:400;display:flex;align-items:center;gap:8px">Seconds between ads <input class="brk" data-id="${esc(c.id)}" type="number" min="0" max="300" value="${esc(br)}" style="width:90px"></label>
+          <button class="btn sm ghost brksave" data-id="${esc(c.id)}">Save</button><span class="note" style="margin:0">Ads on screen about ${pct}% of the time</span></div>`; }).join("") || `<p class="empty">No clinics yet.</p>`}
+      </div>
       <div class="adgrid">
         <form id="adform" class="panel" style="margin:0"><h3>New ad</h3>
           <div class="row" style="margin-bottom:12px"><div><label for="a_adv">Advertiser</label><input id="a_adv" maxlength="80" required placeholder="Business name"></div>
@@ -561,6 +572,10 @@ function startStaff() {
     else if (t.id === "td") { tab = "doctor"; render(); }
     else if (t.id === "ta") { tab = "ads"; delArm = null; render(); loadAds(); }
     else if (t.id === "out") { await sb.auth.signOut(); if (channel) { sb.removeChannel(channel); channel = null; } me = null; rows = []; openId = null; isAdmin = isStaff = false; adsList = []; render(); }
+    else if (t.classList.contains("brksave")) { const inp = document.querySelector(`.brk[data-id="${CSS.escape(t.dataset.id)}"]`);
+      const v = Math.min(300, Math.max(0, parseInt(inp && inp.value, 10) || 0));
+      const { error } = await sb.from("clinics").update({ad_break_seconds: v}).eq("id", t.dataset.id);
+      adMsg = error ? "Couldn't save the screen time." : ""; await loadAds(); }
     else if (t.classList.contains("adtog")) { const a = adsList.find(x => x.id === t.dataset.id); if (!a) return;
       const { error } = await sb.from("ads").update({active: !a.active}).eq("id", a.id); if (error) adMsg = "Couldn't change that ad."; await loadAds(); }
     else if (t.classList.contains("addel")) { if (delArm !== t.dataset.id) { delArm = t.dataset.id; render(); return; }
