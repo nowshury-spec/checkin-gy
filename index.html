@@ -147,8 +147,11 @@ const ROOMS = ["Triage", "Room 1", "Room 2", "Room 3", "Room 4", "Room 5"];
 
 const root = document.getElementById("root");
 if (!window.supabase) { root.innerHTML = '<div class="card"><h2>No connection</h2><p>CheckIn GY needs the internet to start. Check the Wi-Fi and reload the page.</p></div>'; throw new Error("supabase-js not loaded"); }
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+let sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const Q = new URLSearchParams(location.search);
+// Private database upgrade: ?site=CODE connects every screen to that hospital's own database.
+const SITE = (Q.get("site") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+const siteQ = SITE ? "&site=" + SITE : "";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const todayGY = () => new Intl.DateTimeFormat("en-CA", {timeZone: "America/Guyana"}).format(new Date());
 const clock = ts => new Date(ts).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
@@ -437,7 +440,7 @@ function startStaff() {
       </main>`;
   }
   // ===== Admin: clinics, kiosks, TV links, staff =====
-  let adm = {clinics: [], kiosks: [], staff: []}, admMsg = "", admOk = null, admBusy = false, armed = null, copied = "";
+  let adm = {clinics: [], kiosks: [], staff: [], sites: []}, admMsg = "", admOk = null, admBusy = false, armed = null, copied = "";
   const baseUrl = () => location.origin + location.pathname;
   const genPw = () => { const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"; const r = new Uint32Array(12); crypto.getRandomValues(r); return "Ck-" + Array.from(r, x => a[x % a.length]).join(""); };
   const makeCode = name => { let c = String(name).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8); if (c.length < 3) c = (c + "CLN").slice(0, 3);
@@ -447,8 +450,9 @@ function startStaff() {
       sb.from("clinics").select("id, name, code").order("name"),
       sb.from("kiosks").select("id, clinic_id, label, kiosk_key, active").order("created_at"),
       sb.from("staff").select("user_id, clinic_id, full_name, role, email").order("full_name")]);
+    const ps = SITE ? {data: []} : await sb.from("private_sites").select("code, name, supabase_url, active").order("name");
     if (c.error || k.error || st.error) { admMsg = "Couldn't load the admin data. Check your internet connection."; }
-    else adm = {clinics: c.data || [], kiosks: k.data || [], staff: st.data || []};
+    else adm = {clinics: c.data || [], kiosks: k.data || [], staff: st.data || [], sites: ps.data || []};
     if (tab === "admin") render();
   }
   async function staffCall(body) {
@@ -468,19 +472,28 @@ function startStaff() {
       ${admMsg ? `<div class="err">${esc(admMsg)}</div>` : ""}
       ${admOk ? `<div class="panel" style="border-color:var(--grn);background:light-dark(#eef8f2,#173323)"><h3>${esc(admOk.title)}</h3>
         <p style="margin:0 0 6px">${esc(admOk.text)}</p>${admOk.login ? `<p style="margin:0"><b>Email:</b> ${esc(admOk.login.email)}<br><b>Password:</b> <code>${esc(admOk.login.password)}</code></p>
-        <div class="btns" style="margin-top:10px"><button class="btn sm copy" data-copy="Email: ${esc(admOk.login.email)}\nPassword: ${esc(admOk.login.password)}\nSign in at: ${esc(baseUrl())}" data-cid="login">${copied === "login" ? "Copied ✓" : "Copy login details"}</button>
+        <div class="btns" style="margin-top:10px"><button class="btn sm copy" data-copy="Email: ${esc(admOk.login.email)}\nPassword: ${esc(admOk.login.password)}\nSign in at: ${esc(baseUrl() + (SITE ? "?site=" + SITE : ""))}" data-cid="login">${copied === "login" ? "Copied ✓" : "Copy login details"}</button>
         <button class="btn sm ghost" id="okclose">Done</button></div><p class="note">Write this down or send it to them now. The password won't be shown again.</p>` : `<div class="btns" style="margin-top:10px"><button class="btn sm ghost" id="okclose">Done</button></div>`}</div>` : ""}
       <form class="panel" id="fclinic"><h3>Add a clinic</h3><div class="row" style="margin:0"><div><label for="c_name">Clinic name</label><input id="c_name" maxlength="80" required placeholder="e.g. Riverside Medical Centre"></div>
         <div><label for="c_code">Short code (optional)</label><input id="c_code" maxlength="12" placeholder="Made from the name" style="text-transform:uppercase"></div></div>
         <p class="note">The short code goes in the TV link. Letters and numbers only.</p>
         <div class="btns" style="margin-top:10px"><button class="btn sm" ${admBusy ? "disabled" : ""}>Add clinic</button></div></form>
+      ${SITE ? "" : `<div class="panel"><h3>Private databases</h3><p class="note" style="margin:0 0 10px">For hospitals on the private database upgrade. Their patients, staff and kiosks live in their own separate database. Set one up with the install kit, then register it here to get its links.</p>
+        ${adm.sites.length ? adm.sites.map(x => `<div style="border-bottom:1px solid var(--line);padding:8px 0"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${esc(x.name)}</b><span class="tag">${esc(x.code)}</span>
+          <span class="tag ${x.active ? "called" : ""}">${x.active ? "On" : "Off"}</span><button class="btn sm ghost stog" data-code="${esc(x.code)}">${x.active ? "Switch off" : "Switch on"}</button></div>
+          ${x.active ? linkRow("Their admin and staff sign-in:", baseUrl() + "?site=" + x.code, "s" + x.code) : ""}</div>`).join("") : `<p class="empty" style="padding:4px 0">None yet.</p>`}
+        <form id="fsite" style="margin-top:12px"><div class="row" style="margin-bottom:10px"><div><label for="p_name">Hospital name</label><input id="p_name" maxlength="80" required></div>
+          <div><label for="p_code">Short code</label><input id="p_code" maxlength="12" required placeholder="e.g. GPHC" style="text-transform:uppercase"></div></div>
+          <div class="row" style="margin-bottom:10px"><div><label for="p_url">Their Supabase project URL</label><input id="p_url" required placeholder="https://xxxxxxxxxxxxxxxxxxxx.supabase.co"></div>
+          <div><label for="p_key">Their publishable key</label><input id="p_key" required placeholder="sb_publishable_…" autocomplete="off"></div></div>
+          <button class="btn sm" ${admBusy ? "disabled" : ""}>Register private database</button><p class="note">Only the publishable key goes here. Never paste a secret or service key.</p></form></div>`}
       ${adm.clinics.map(c => { const ks = adm.kiosks.filter(k => k.clinic_id === c.id), st = adm.staff.filter(x => x.clinic_id === c.id);
         return `<div class="panel"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline"><h3 style="margin:0">${esc(c.name)}</h3><span class="tag">${esc(c.code)}</span></div>
-        ${linkRow("Waiting-room TV:", baseUrl() + "?display=" + c.code, "tv" + c.id)}
+        ${linkRow("Waiting-room TV:", baseUrl() + "?display=" + c.code + siteQ, "tv" + c.id)}
         <p class="sec" style="margin-top:18px">Kiosks</p>
         ${ks.length ? ks.map(k => `<div style="border-bottom:1px solid var(--line);padding:8px 0"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${esc(k.label)}</b>
           <span class="tag ${k.active ? "called" : ""}">${k.active ? "On" : "Off"}</span><button class="btn sm ghost ktog" data-id="${esc(k.id)}">${k.active ? "Switch off" : "Switch on"}</button></div>
-          ${k.active ? linkRow("Kiosk link:", baseUrl() + "?kiosk=" + k.kiosk_key, "k" + k.id) : ""}</div>`).join("") : `<p class="empty" style="padding:4px 0">No kiosks yet.</p>`}
+          ${k.active ? linkRow("Kiosk link:", baseUrl() + "?kiosk=" + k.kiosk_key + siteQ, "k" + k.id) : ""}</div>`).join("") : `<p class="empty" style="padding:4px 0">No kiosks yet.</p>`}
         <form class="fkiosk" data-clinic="${esc(c.id)}" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><input name="label" maxlength="60" required placeholder="Kiosk name, e.g. Front desk" style="flex:1 1 220px">
           <button class="btn sm ghost" ${admBusy ? "disabled" : ""}>Add kiosk</button></form>
         <p class="sec" style="margin-top:18px">Staff</p>
@@ -510,7 +523,7 @@ function startStaff() {
       <div style="height:12px"></div><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
       ${loginErr ? `<div class="err">${esc(loginErr)}</div>` : ""}
       <div class="btns"><button class="btn" ${busy ? "disabled" : ""}>${busy ? "Signing in…" : "Sign in"}</button></div>
-      <p class="note" style="margin-top:22px">Other screens: <a href="?kiosk=${DEMO_KIOSK}">Demo patient kiosk</a> · <a href="?display=${DEMO_CLINIC}">Demo waiting-room TV</a></p></form></main>`;
+      ${SITE ? `<p class="note" style="margin-top:22px">Private database for this hospital.</p>` : `<p class="note" style="margin-top:22px">Other screens: <a href="?kiosk=${DEMO_KIOSK}">Demo patient kiosk</a> · <a href="?display=${DEMO_CLINIC}">Demo waiting-room TV</a></p>`}</form></main>`;
   }
 
   function slip(r) {
@@ -622,6 +635,16 @@ function startStaff() {
       const { error } = await sb.from("clinics").insert({name, code}); admBusy = false;
       if (error) { admMsg = "Couldn't add the clinic. Try a different short code."; render(); return; }
       admOk = {title: "Clinic added", text: name + " is set up. Next, add a kiosk and staff logins below."}; await loadAdmin();
+    } else if (e.target.id === "fsite") {
+      const g = id => document.getElementById(id).value.trim();
+      const name = g("p_name"), code = g("p_code").toUpperCase().replace(/[^A-Z0-9]/g, ""), url = g("p_url").replace(/\/+$/, ""), key = g("p_key");
+      if (name.length < 2 || code.length < 3) { admMsg = "Add the hospital name and a short code of 3 to 12 letters or numbers."; render(); return; }
+      if (!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url)) { admMsg = "The project URL should look like https://abcdefghijklmnopqrst.supabase.co"; render(); return; }
+      if (/^sb_secret_/.test(key) || /service_role/.test(key)) { admMsg = "That's a secret key. Use the publishable key instead."; render(); return; }
+      admBusy = true; admMsg = ""; render();
+      const { error } = await sb.from("private_sites").insert({code, name, supabase_url: url, publishable_key: key}); admBusy = false;
+      if (error) { admMsg = "Couldn't register it. Check the short code isn't already used and the key is the publishable one."; render(); return; }
+      admOk = {title: "Private database registered", text: name + " can now sign in at its own link. Their admin adds their clinics, kiosks and staff there."}; await loadAdmin();
     } else if (e.target.classList.contains("fkiosk")) {
       const label = e.target.elements.label.value.trim(); if (!label) return;
       admBusy = true; admMsg = ""; render();
@@ -655,6 +678,8 @@ function startStaff() {
     else if (t.id === "tad") { tab = "admin"; armed = null; render(); loadAdmin(); }
     else if (t.id === "okclose") { admOk = null; copied = ""; render(); }
     else if (t.classList.contains("copy")) { try { await navigator.clipboard.writeText(t.dataset.copy.replace(/\\n/g, "\n")); copied = t.dataset.cid; } catch (er) { copied = ""; admMsg = "Couldn't copy. Press and hold the text to copy it instead."; } render(); }
+    else if (t.classList.contains("stog")) { const x = adm.sites.find(y => y.code === t.dataset.code); if (!x) return;
+      const { error } = await sb.from("private_sites").update({active: !x.active}).eq("code", x.code); admMsg = error ? "Couldn't change that." : ""; await loadAdmin(); }
     else if (t.classList.contains("ktog")) { const k = adm.kiosks.find(x => x.id === t.dataset.id); if (!k) return;
       const { error } = await sb.from("kiosks").update({active: !k.active}).eq("id", k.id); admMsg = error ? "Couldn't change that kiosk." : ""; await loadAdmin(); }
     else if (t.classList.contains("sreset")) { const id = t.dataset.id; if (armed !== "r" + id) { armed = "r" + id; render(); return; }
@@ -699,9 +724,16 @@ function startStaff() {
 }
 
 // ===== Router =====
-if (Q.get("kiosk")) startKiosk(Q.get("kiosk"));
-else if (Q.get("display")) startDisplay(Q.get("display"));
-else startStaff();
+(async () => {
+  if (SITE) {
+    const { data, error } = await sb.rpc("resolve_site", {p_code: SITE});
+    if (error || !data) { root.innerHTML = '<div class="card"><h2>This link isn\'t active</h2><p>Ask your CheckIn GY administrator for the right link for your hospital.</p></div>'; return; }
+    sb = window.supabase.createClient(data.url, data.key);
+  }
+  if (Q.get("kiosk")) startKiosk(Q.get("kiosk"));
+  else if (Q.get("display")) startDisplay(Q.get("display"));
+  else startStaff();
+})();
 }
 </script>
 </body>
