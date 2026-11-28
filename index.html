@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CheckIn GY</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101316);--ink:light-dark(#13171b,#eef1f4);--mut:light-dark(#5b6570,#9aa5b1);--soft:light-dark(#f0f3f7,#1a1f25);--line:light-dark(#d9dee5,#2c333b);--blue:light-dark(#1f5bd6,#79a2ff);--blueink:light-dark(#ffffff,#0b1530);--bsoft:light-dark(#e3ecff,#1c2a4a);--red:light-dark(#c62828,#ff7a7a);--rsoft:light-dark(#fdeaea,#3a1d1f);--amb:light-dark(#9a5b00,#ffc266);--asoft:light-dark(#fff2dc,#3a2c14);--grn:light-dark(#1d7a46,#6fd39a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px max(3vw,16px);border-bottom:1px solid var(--line)}
+.brand{font-weight:700;font-size:20px;display:flex;align-items:center;gap:10px}
+.brand i{width:26px;height:26px;border-radius:7px;background:var(--blue);position:relative;display:inline-block;flex:none}
+.brand i::before,.brand i::after{content:"";position:absolute;background:var(--blueink);left:50%;top:50%;transform:translate(-50%,-50%)}
+.brand i::before{width:14px;height:4px}.brand i::after{width:4px;height:14px}
+.brand small{font-weight:400;color:var(--mut);font-size:15px}
+nav{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pill,.seg button{font:inherit;font-size:16px;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+.pill[aria-pressed=true],.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+main{max-width:1000px;margin:0 auto;padding:clamp(18px,3vw,40px) max(4vw,16px) 60px}
+main.wide{max-width:1280px}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.08;margin:0 0 6px;text-wrap:balance}
+h2{font-size:22px;margin:0 0 12px}
+.sub{color:var(--mut);margin:0 0 22px}
+.steps{display:flex;gap:6px;margin:0 0 8px}.steps span{flex:1;height:6px;border-radius:3px;background:var(--line)}.steps span.on{background:var(--blue)}
+.stepname{color:var(--mut);font-size:15px;margin:0 0 18px}
+label{display:block;font-weight:700;margin:0 0 6px}
+input,textarea,select{font:inherit;font-size:17px;width:100%;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)}
+input:focus,textarea:focus,button:focus-visible,select:focus{outline:3px solid var(--blue);outline-offset:2px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:14px;margin-bottom:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font:inherit;font-size:16px;min-height:48px;padding:8px 16px;border-radius:14px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;text-align:left}
+.chip[aria-pressed=true]{background:var(--bsoft);border-color:var(--blue);font-weight:700}
+.chip.flag[aria-pressed=true]{background:var(--rsoft);border-color:var(--red)}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}
+.btn{font:inherit;font-weight:700;min-height:54px;padding:0 26px;border-radius:14px;border:0;background:var(--blue);color:var(--blueink);cursor:pointer;font-size:18px}
+.btn.ghost{background:none;color:var(--ink);border:1.5px solid var(--line)}
+.btn.sm{min-height:44px;font-size:16px;padding:0 18px}
+.btn.red{background:var(--red);color:#fff}.btn.grn{background:var(--grn);color:#fff}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.mapwrap{display:grid;grid-template-columns:minmax(0,270px) minmax(0,1fr);gap:28px;align-items:start}
+.body{background:var(--soft);border-radius:22px;padding:14px 18px 18px}
+.seg{display:flex;gap:6px;justify-content:center;margin-bottom:10px}
+.body svg{width:100%;height:auto;display:block;max-height:460px}
+.part{fill:light-dark(#cfd7e2,#3a434e);stroke:var(--soft);stroke-width:3;cursor:pointer;transition:fill .15s}
+.part:hover{fill:light-dark(#aebcd0,#4d5866)}.part.sel{fill:var(--blue)}
+.regions{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:8px}
+.reg{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.reg small{color:var(--mut);font-weight:400}
+.reg .n{background:var(--blue);color:var(--blueink);border-radius:10px;padding:0 8px;font-size:14px;font-weight:700;flex:none}
+.panel{border:1.5px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px}
+.panel h3{margin:0 0 10px;font-size:18px}
+.panel h4{margin:16px 0 8px;font-size:16px;color:var(--mut)}
+.pain{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:4px}
+.pain button{font:inherit;min-height:48px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;font-weight:700;padding:0}
+.pain button[aria-pressed=true]{background:var(--blue);color:var(--blueink);border-color:var(--blue)}
+.painlab{display:flex;justify-content:space-between;color:var(--mut);font-size:14px;margin-top:4px}
+.ticket{max-width:440px;margin:10px auto;text-align:center;border:2px dashed var(--line);border-radius:22px;padding:30px 20px}
+.ticket .num{font-size:clamp(72px,18vw,120px);font-weight:700;line-height:1;color:var(--blue);margin:8px 0}
+.ticket.L1{border-color:var(--red);background:var(--rsoft)}.ticket.L1 .num{color:var(--red)}
+.ticket.L2{border-color:var(--amb);background:var(--asoft)}.ticket.L2 .num{color:var(--amb)}
+.alert{background:var(--red);color:#fff;border-radius:14px;padding:14px 16px;font-weight:700;margin:14px 0 0}
+.err{background:var(--rsoft);color:var(--red);border-radius:12px;padding:12px 14px;margin:12px 0;font-weight:700}
+.card{max-width:440px;margin:6vh auto;border:1.5px solid var(--line);border-radius:22px;padding:28px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:24px;align-items:start}
+.slip{border:1.5px solid var(--line);border-radius:20px;overflow:hidden;position:sticky;top:12px}
+.slip .top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:14px 18px;background:var(--soft)}
+.slip .top b{font-size:24px}.slip .in{padding:16px 18px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:18px}
+.tag{display:inline-block;border-radius:8px;padding:2px 10px;font-size:14px;font-weight:700;background:var(--bsoft);color:var(--blue);white-space:nowrap}
+.tag.L1{background:var(--red);color:#fff}.tag.L2{background:var(--asoft);color:var(--amb)}
+.tag.called{background:light-dark(#e2f5ea,#183326);color:var(--grn)}
+.summary{font-size:17px;background:var(--bsoft);border-radius:14px;padding:12px 14px;margin:0 0 16px}
+.sec{font-size:15px;color:var(--mut);font-weight:700;margin:0 0 8px;border-bottom:1px solid var(--line);padding-bottom:6px}
+dl{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:6px 12px;margin:0 0 16px}
+dt{color:var(--mut)}dd{margin:0}
+.flags{color:var(--red);font-weight:700}
+.vit{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr));gap:8px}
+.vit input{padding:10px 12px}.vit label{font-size:14px;color:var(--mut);font-weight:400;margin-bottom:4px}
+.vit .bad input{border-color:var(--red);background:var(--rsoft)}
+ul.ask{margin:0 0 16px;padding-left:20px}
+.act{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.act select{width:auto;min-height:44px;padding:8px 12px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:11px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--mut);font-weight:400;font-size:15px}
+td.r{text-align:right;white-space:nowrap}
+tr.open td{background:var(--soft)}
+td button{font:inherit;font-size:15px;min-height:40px;padding:0 14px;border-radius:10px;border:1.5px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px;margin-bottom:20px}
+.stats div{background:var(--soft);border-radius:14px;padding:12px 16px}
+.stats b{display:block;font-size:28px;line-height:1.1}.stats span{color:var(--mut);font-size:14px}
+.lookup{display:flex;gap:10px;margin-bottom:16px}.lookup input{font-size:20px;font-weight:700;max-width:200px}
+.note{color:var(--mut);font-size:14px;margin-top:10px}
+.empty{color:var(--mut);padding:20px 0}
+.live{display:inline-flex;align-items:center;gap:6px;color:var(--mut);font-size:14px}
+.live::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--grn)}
+.live.off::before{background:var(--red)}
+/* Waiting-room display */
+.tv{min-height:100vh;display:grid;grid-template-rows:auto 1fr auto;background:light-dark(#0f2d6b,#0a1326);color:#fff}
+.tv header{border-color:rgba(255,255,255,.15)}.tv .brand small{color:rgba(255,255,255,.7)}
+.tvmain{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:4vw;padding:4vw;align-items:center}
+.now{text-align:center}.now .lab{font-size:clamp(20px,2.6vw,36px);opacity:.8}
+.now .big{font-size:clamp(110px,20vw,300px);font-weight:700;line-height:1}
+.now .room{font-size:clamp(28px,4vw,60px);font-weight:700;background:#fff;color:#0f2d6b;display:inline-block;padding:.1em .6em;border-radius:18px;margin-top:10px}
+.now.flash .big{animation:fl 1s 3}@keyframes fl{50%{opacity:.25}}
+.prev h2{font-size:clamp(18px,2vw,28px);opacity:.8;font-weight:400}
+.prev ol{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.prev li{display:flex;justify-content:space-between;background:rgba(255,255,255,.1);border-radius:14px;padding:12px 20px;font-size:clamp(22px,2.6vw,38px);font-weight:700}
+.tvfoot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:14px 4vw;border-top:1px solid rgba(255,255,255,.15);font-size:clamp(16px,1.6vw,24px)}
+.tv .pill{color:#fff;border-color:rgba(255,255,255,.4)}
+@media(max-width:900px){.split{grid-template-columns:minmax(0,1fr)}.slip{position:static}}
+@media(max-width:700px){.tvmain{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.mapwrap{grid-template-columns:minmax(0,1fr)}.body{max-width:320px;margin:0 auto;width:100%}.pain{grid-template-columns:repeat(6,minmax(0,1fr))}dl{grid-template-columns:minmax(0,1fr)}dt{margin-top:6px}.lookup input{max-width:none}}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mut)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+{
+// ===== Settings =====
+const SUPABASE_URL = "https://sbmmigspetykknkpwdtr.supabase.co";
+const SUPABASE_KEY = "sb_publishable_DR2TRRKBuLpCqTZnvITueA_LX35icHz";
+const DEMO_KIOSK = "59d875d0024d34d10e6bdf1d", DEMO_CLINIC = "DEMO1";
+const ROOMS = ["Triage", "Room 1", "Room 2", "Room 3", "Room 4", "Room 5"];
+
+const root = document.getElementById("root");
+if (!window.supabase) { root.innerHTML = '<div class="card"><h2>No connection</h2><p>CheckIn GY needs the internet to start. Check the Wi-Fi and reload the page.</p></div>'; throw new Error("supabase-js not loaded"); }
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const Q = new URLSearchParams(location.search);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const todayGY = () => new Intl.DateTimeFormat("en-CA", {timeZone: "America/Guyana"}).format(new Date());
+const clock = ts => new Date(ts).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+const minsSince = ts => Math.max(0, Math.round((Date.now() - new Date(ts)) / 60000));
+
+// ===== Clinical content =====
+const R = {
+  head:{name:"Head",hint:"headache, dizziness",pair:0,s:["Headache","Throbbing head pain","Pressure across forehead","Dizziness or spinning","Head injury or knock to the head","Confusion or memory trouble",["Sudden, worst headache of my life",1],["Fainted or passed out",1],["Seizure or fit",1]],ask:["Any vomiting, light sensitivity or neck stiffness?","Recent head injury? Taking blood thinners?","Blood pressure history?"]},
+  eyes:{name:"Eyes",hint:"vision, redness, pain",pair:1,s:["Blurred vision","Red or itchy eyes","Eye pain","Discharge or crusting","Something in the eye","Seeing spots or flashes",["Sudden loss of vision",1]],ask:["Contact lens use? Chemical or injury exposure?","Diabetic — last retinal screening?"]},
+  ent:{name:"Ears & nose",hint:"earache, blocked nose",pair:1,s:["Ear pain","Hearing loss","Ringing in the ear","Ear discharge","Blocked or runny nose","Nosebleed","Sinus pain"],ask:["Recent swimming or cold?","Nosebleed — how long, on blood thinners?"]},
+  mouth:{name:"Mouth & teeth",hint:"toothache, sores",pair:0,s:["Toothache","Swollen gums","Mouth sores or ulcers","Bad taste or smell","Jaw pain",["Face or jaw swelling with fever",1]],ask:["Swelling spreading to neck or eye?","Able to open mouth fully?"]},
+  neck:{name:"Neck & throat",hint:"sore throat, swallowing",pair:0,s:["Sore throat","Trouble swallowing","Stiff neck","Swollen glands","Hoarse voice","Lump in the neck"],ask:["Fever? Able to swallow saliva?","How long has the lump been there?"]},
+  chest:{name:"Chest",hint:"breathing, heart, cough",pair:1,s:[["Chest pain or pressure",1],["Hard to breathe",1],"Cough","Cough with phlegm","Wheezing","Heart racing or pounding","Pain when breathing in",["Coughing up blood",1]],ask:["Pain spreading to arm, jaw or back? Sweating?","Smoker? Heart or lung history?","TB contact? Night sweats, weight loss?"]},
+  belly:{name:"Upper stomach",hint:"pain, heartburn, vomiting",pair:0,s:["Stomach pain","Heartburn or acid","Nausea","Vomiting","Bloating","Loss of appetite","Yellow eyes or skin",["Vomiting blood",1]],ask:["Pain after eating? Fatty foods?","Alcohol use? Pain-killer use (ibuprofen)?"]},
+  pelvis:{name:"Lower stomach & pelvis",hint:"cramps, urine, periods",pair:0,s:["Lower stomach pain","Diarrhoea","Constipation","Burning when passing urine","Passing urine often","Blood in urine","Period problems","Vaginal discharge","Pregnancy concern","Testicle pain or swelling",["Blood in stool",1],["Heavy vaginal bleeding",1]],ask:["Last menstrual period? Could she be pregnant?","Fever with urinary symptoms?","Pain moving to the right lower side?"]},
+  arms:{name:"Arms & shoulders",hint:"pain, injury, numbness",pair:1,s:["Shoulder pain","Elbow pain","Arm pain","Swelling","Cut or wound","Possible broken bone","Rash or skin infection",["Sudden weakness or numbness on one side",1]],ask:["How did the injury happen?","Can they move the joint fully?","Tetanus shot up to date?"]},
+  hands:{name:"Hands & wrists",hint:"pain, swelling, cuts",pair:1,s:["Wrist pain","Finger pain","Swollen hand","Cut or wound","Numbness or tingling","Possible broken bone"],ask:["Dominant hand? Work affected?","Numbness worse at night?"]},
+  legs:{name:"Legs & knees",hint:"pain, swelling",pair:1,s:["Hip pain","Knee pain","Leg pain","Swollen leg","Calf pain when walking","Cut or wound","Possible broken bone",["One leg suddenly swollen, red and painful",1]],ask:["Recent long travel or surgery? (clot risk)","Able to put weight on it?"]},
+  feet:{name:"Feet & ankles",hint:"sores, swelling",pair:1,s:["Ankle pain or sprain","Swollen feet","Foot sore that won't heal","Toe pain or swelling","Numbness in feet","Ingrown toenail"],ask:["Diabetic? Check foot for infection and pulses.","Sore — how long, any smell or discharge?"]},
+  back:{name:"Back",hint:"upper or lower back",pair:0,s:["Lower back pain","Upper back pain","Pain spreading down the leg","Back injury from a fall or lift","Pain in side, below ribs (kidney area)",["Back pain with loss of bladder or bowel control",1]],ask:["Lifting or fall? Numbness in legs?","Fever or urine symptoms with side pain?"]},
+  general:{name:"Whole body / skin",hint:"fever, rash, tiredness",pair:0,s:["Fever","Chills or shivering","Tiredness or weakness","Body aches","Rash","Itching","Losing weight without trying","Night sweats","Blood sugar problems","Dehydrated / very thirsty","Animal or insect bite",["Bleeding that won't stop",1],["Swelling of lips, tongue or face (allergy)",1]],ask:["Fever how many days? Dengue or malaria exposure, recent travel to interior?","Fluid intake and urine output?"]},
+  mind:{name:"Mood & sleep",hint:"stress, sleep, worry",pair:0,s:["Feeling low or sad","Worry or anxiety","Trouble sleeping","Panic attacks","Hearing or seeing things others don't",["Thoughts of harming myself",1]],ask:["How long has this been going on?","Support at home? Safety check."]}
+};
+const FRONT = [["head","circle",{cx:100,cy:40,r:28}],["eyes","rect",{x:84,y:30,width:32,height:12,rx:6}],["mouth","rect",{x:90,y:50,width:20,height:9,rx:4}],["neck","rect",{x:87,y:68,width:26,height:20,rx:6}],["chest","rect",{x:58,y:88,width:84,height:72,rx:18}],["belly","rect",{x:62,y:160,width:76,height:40,rx:12}],["pelvis","rect",{x:62,y:200,width:76,height:40,rx:14}],["arms","rect",{x:26,y:92,width:28,height:118,rx:14}],["arms","rect",{x:146,y:92,width:28,height:118,rx:14}],["hands","circle",{cx:40,cy:226,r:14}],["hands","circle",{cx:160,cy:226,r:14}],["legs","rect",{x:64,y:244,width:34,height:118,rx:15}],["legs","rect",{x:102,y:244,width:34,height:118,rx:15}],["feet","rect",{x:60,y:364,width:38,height:22,rx:10}],["feet","rect",{x:102,y:364,width:38,height:22,rx:10}]];
+const BACK = [["head","circle",{cx:100,cy:40,r:28}],["ent","circle",{cx:70,cy:42,r:8}],["ent","circle",{cx:130,cy:42,r:8}],["neck","rect",{x:87,y:68,width:26,height:20,rx:6}],["back","rect",{x:58,y:88,width:84,height:152,rx:18}],["arms","rect",{x:26,y:92,width:28,height:118,rx:14}],["arms","rect",{x:146,y:92,width:28,height:118,rx:14}],["hands","circle",{cx:40,cy:226,r:14}],["hands","circle",{cx:160,cy:226,r:14}],["legs","rect",{x:64,y:244,width:34,height:118,rx:15}],["legs","rect",{x:102,y:244,width:34,height:118,rx:15}],["feet","rect",{x:60,y:364,width:38,height:22,rx:10}],["feet","rect",{x:102,y:364,width:38,height:22,rx:10}]];
+const PTYPE = ["Sharp","Dull ache","Throbbing","Burning","Cramping","Stabbing","Comes and goes"];
+const DUR = ["Today","1–3 days","4–7 days","1–4 weeks","Over a month"];
+const TREND = ["Getting worse","Staying the same","Getting better"];
+const COND = ["Diabetes","High blood pressure","Asthma","Heart disease","Kidney disease","Sickle cell","Epilepsy","HIV","Cancer","Recent surgery"];
+const LV = {1:"Emergency",2:"Urgent",3:"Routine"};
+const nm = x => Array.isArray(x) ? x[0] : x;
+const isFlag = (r, s) => !!R[r] && R[r].s.some(x => Array.isArray(x) && x[0] === s);
+const has = (p, r, s) => ((p.sym || {})[r] || []).includes(s);
+
+const vitFlags = (v = {}) => { const f = [], n = k => parseFloat(v[k]);
+  if (n("sys") >= 180) f.push("BP " + v.sys + "/" + (v.dia || "?")); if (n("sys") && n("sys") < 90) f.push("Low BP " + v.sys);
+  if (n("t") >= 39) f.push("Temp " + v.t + "°C"); if (n("o2") && n("o2") < 92) f.push("Oxygen " + v.o2 + "%");
+  if (n("hr") >= 120 || (n("hr") && n("hr") < 45)) f.push("Pulse " + v.hr); if (n("bs") >= 20 || (n("bs") && n("bs") < 4)) f.push("Sugar " + v.bs);
+  return f; };
+const triage = (p, vit = {}) => {
+  const red = [], amber = [], cond = p.cond || [];
+  for (const r in p.sym || {}) for (const s of p.sym[r]) if (isFlag(r, s)) red.push(s);
+  if (has(p,"general","Fever") && has(p,"neck","Stiff neck")) red.push("Fever with stiff neck");
+  if (p.preg === "Yes" && (has(p,"pelvis","Lower stomach pain") || has(p,"pelvis","Heavy vaginal bleeding"))) red.push("Pregnant with stomach pain or bleeding");
+  if (p.pain >= 9) red.push("Pain " + p.pain + "/10");
+  red.push(...vitFlags(vit));
+  if (p.pain >= 7 && p.pain < 9) amber.push("Pain " + p.pain + "/10");
+  if (has(p,"general","Fever") && (+p.age >= 65 || (p.age !== "" && +p.age <= 2))) amber.push("Fever, age " + p.age);
+  if (cond.includes("Diabetes") && (has(p,"feet","Foot sore that won't heal") || has(p,"general","Blood sugar problems"))) amber.push("Diabetic foot / sugar");
+  if (p.preg === "Yes") amber.push("Pregnant");
+  if (cond.includes("Sickle cell") && p.pain >= 5) amber.push("Sickle cell with pain");
+  if (p.trend === "Getting worse" && p.dur === "Today") amber.push("Worsening today");
+  return {lvl: red.length ? 1 : amber.length ? 2 : 3, red, amber};
+};
+const summaryOf = p => {
+  const who = [p.age ? p.age + "-year-old" : "", (p.sex || "").toLowerCase()].filter(Boolean).join(" ") || "patient";
+  const parts = Object.keys(p.sym || {}).map(r => { const side = (p.side || {})[r], pt = (p.ptype || {})[r];
+    const ex = [side && side !== "Not sure" ? side.toLowerCase() : "", pt ? pt.toLowerCase() : ""].filter(Boolean).join(", ");
+    return p.sym[r].join(", ").toLowerCase() + " — " + (R[r] ? R[r].name.toLowerCase() : r) + (ex ? " (" + ex + ")" : ""); });
+  let s = who.charAt(0).toUpperCase() + who.slice(1) + ((p.cond || []).length ? " with " + p.cond.join(", ").toLowerCase() : "") + ", reporting " + (parts.join("; ") || "no symptoms") + ". ";
+  s += "Started " + (p.dur || "?").toLowerCase() + ", " + (p.trend || "").toLowerCase() + ", pain " + (p.pain ?? "?") + "/10.";
+  if (p.tried === "Yes") s += " Tried: " + (p.triedWhat || "unspecified") + ".";
+  return s;
+};
+
+// ===================== KIOSK =====================
+function startKiosk(key) {
+  const STEPN = ["About you","Where is the problem","Details","Health history","Your number"];
+  let info = null, step = 0, cur, reg = null, view = "front", result = null, busy = false, error = "", idle, resetT;
+  const fresh = () => ({name:"",age:"",sex:"",phone:"",eid:"",sym:{},side:{},ptype:{},dur:"",trend:"",pain:null,tried:"",triedWhat:"",cond:[],preg:"",allergy:"",meds:"",smoke:"",notes:""});
+  cur = fresh();
+  const count = r => (cur.sym[r] || []).length;
+  const anySym = () => Object.values(cur.sym).some(a => a.length);
+  const bar = () => `<div class="steps">${STEPN.map((_, i) => `<span class="${i <= step ? "on" : ""}"></span>`).join("")}</div><p class="stepname">Step ${step + 1} of 5 · ${STEPN[step]}</p>`;
+  const chipSet = (cls, opts, val) => opts.map(o => `<button class="chip ${cls}" aria-pressed="${val === o}">${esc(o)}</button>`).join("");
+  const bodySvg = () => (view === "front" ? FRONT : BACK).map(([r, tag, a]) => `<${tag} class="part${count(r) || reg === r ? " sel" : ""}" data-r="${r}" ${Object.entries(a).map(([k, v]) => `${k}="${v}"`).join(" ")}><title>${R[r].name}</title></${tag}>`).join("");
+  const restart = () => { step = 0; cur = fresh(); reg = null; view = "front"; result = null; error = ""; clearTimeout(resetT); render(); };
+
+  function page() {
+    if (!info) return `<div class="card"><h2>Starting kiosk…</h2>${error ? `<div class="err">${esc(error)}</div>` : ""}</div>`;
+    const err = error ? `<div class="err">${esc(error)}</div>` : "";
+    if (step === 0) return `${bar()}<h1>Welcome. Let's check you in.</h1><p class="sub">This takes about three minutes. A nurse can help you at any time.</p>
+      <div class="row"><div><label for="nm">Full name</label><input id="nm" autocomplete="off" value="${esc(cur.name)}"></div>
+      <div><label for="ag">Age</label><input id="ag" inputmode="numeric" maxlength="3" value="${esc(cur.age)}"></div>
+      <div><label for="sx">Sex</label><select id="sx"><option value="">Choose</option>${["Female","Male"].map(s => `<option ${cur.sex===s?"selected":""}>${s}</option>`).join("")}</select></div></div>
+      <div class="row"><div><label for="ph">Phone (optional)</label><input id="ph" inputmode="tel" autocomplete="off" value="${esc(cur.phone)}"></div>
+      <div><label for="ei">eHealth or ID number (optional)</label><input id="ei" autocomplete="off" value="${esc(cur.eid)}"></div></div>
+      <div class="btns"><button class="btn" id="next">Next</button></div>`;
+    if (step === 1) {
+      const list = Object.keys(R).map(r => `<button class="chip reg" data-r="${r}" aria-pressed="${reg===r}"><span>${R[r].name}<br><small>${R[r].hint}</small></span>${count(r)?`<span class="n">${count(r)}</span>`:""}</button>`).join("");
+      let sy = "";
+      if (reg) { const g = R[reg];
+        sy = `<div class="panel" id="sympanel" style="margin-top:20px"><h3>${g.name}: what are you feeling?</h3>
+        <div class="chips">${g.s.map(x => `<button class="chip sym${Array.isArray(x)?" flag":""}" data-s="${esc(nm(x))}" aria-pressed="${(cur.sym[reg]||[]).includes(nm(x))}">${esc(nm(x))}</button>`).join("")}</div>
+        ${count(reg) && g.pair ? `<h4>Which side?</h4><div class="chips">${chipSet("side", ["Left","Right","Both","Not sure"], cur.side[reg])}</div>` : ""}
+        ${count(reg) && reg !== "mind" ? `<h4>What does it feel like? (optional)</h4><div class="chips">${chipSet("ptype", PTYPE, cur.ptype[reg])}</div>` : ""}</div>`; }
+      return `${bar()}<h1>Where is the problem?</h1><p class="sub">Tap the body or pick from the list. You can choose more than one place.</p>
+        <div class="mapwrap"><div class="body"><div class="seg"><button id="vf" aria-pressed="${view==="front"}">Front</button><button id="vb" aria-pressed="${view==="back"}">Back</button></div>
+        <svg viewBox="0 0 200 400" role="img" aria-label="Body map, ${view} view">${bodySvg()}</svg></div><div class="regions">${list}</div></div>${sy}
+        <div class="btns"><button class="btn ghost" id="back">Back</button><button class="btn" id="next" ${anySym()?"":"disabled"}>Next</button></div>`;
+    }
+    if (step === 2) return `${bar()}<h1>A little more detail</h1><p class="sub">This helps the doctor before you go in.</p>
+      <div class="panel"><h3>When did it start?</h3><div class="chips">${chipSet("dur", DUR, cur.dur)}</div>
+      <h4>Is it getting better or worse?</h4><div class="chips">${chipSet("trend", TREND, cur.trend)}</div></div>
+      <div class="panel"><h3>How bad is the pain or discomfort?</h3><div class="pain">${[...Array(11).keys()].map(n => `<button class="pn" aria-pressed="${cur.pain===n}" aria-label="Pain ${n} of 10">${n}</button>`).join("")}</div><div class="painlab"><span>0 · none</span><span>10 · worst ever</span></div></div>
+      <div class="panel"><h3>Have you taken anything for it?</h3><div class="chips">${chipSet("tried", ["Yes","No"], cur.tried)}</div>
+      ${cur.tried === "Yes" ? `<div style="margin-top:12px"><label for="tw">What did you take?</label><input id="tw" value="${esc(cur.triedWhat)}" placeholder="e.g. Panadol, bush tea, cough syrup"></div>` : ""}</div>
+      <div class="btns"><button class="btn ghost" id="back">Back</button><button class="btn" id="next" ${cur.dur && cur.trend && cur.pain!==null?"":"disabled"}>Next</button></div>`;
+    if (step === 3) return `${bar()}<h1>Your health history</h1><p class="sub">Tick anything you have been told you have. Skip anything you're not sure about.</p>
+      <div class="panel"><h3>Ongoing conditions</h3><div class="chips">${COND.map(c => `<button class="chip cond" aria-pressed="${cur.cond.includes(c)}">${c}</button>`).join("")}</div>
+      ${cur.sex === "Female" && +cur.age >= 12 && +cur.age <= 55 ? `<h4>Could you be pregnant?</h4><div class="chips">${chipSet("preg", ["Yes","No","Not sure"], cur.preg)}</div>` : ""}
+      <h4>Do you smoke?</h4><div class="chips">${chipSet("smoke", ["Yes","No","I used to"], cur.smoke)}</div></div>
+      <div class="panel"><div class="row" style="margin:0"><div><label for="al">Allergies to medicine</label><input id="al" value="${esc(cur.allergy)}" placeholder="e.g. penicillin, or none"></div>
+      <div><label for="md">Medicines you take every day</label><input id="md" value="${esc(cur.meds)}" placeholder="e.g. metformin, amlodipine"></div></div>
+      <div style="margin-top:14px"><label for="nt">Anything else the doctor should know? (optional)</label><textarea id="nt" rows="3" maxlength="600">${esc(cur.notes)}</textarea></div></div>
+      ${err}<p class="note">By pressing the button you agree that this clinic's staff can see this information to treat you.</p>
+      <div class="btns"><button class="btn ghost" id="back">Back</button><button class="btn" id="finish" ${busy?"disabled":""}>${busy?"Sending…":"Get my number"}</button></div>`;
+    const t = result;
+    return `${bar()}<div class="ticket L${t.level}"><div>Your number</div><div class="num">${esc(t.ticket)}</div>
+      <div>${t.level === 1 ? "Please go to the nurse's desk now." : t.level === 2 ? "A nurse will check on you shortly. Please take a seat." : "Please take a seat and watch the screen for your number."}</div>
+      ${t.level === 1 ? `<div class="alert">The nurse has been alerted.</div>` : `<p class="note">About ${esc(t.ahead)} ${t.ahead === 1 ? "person" : "people"} ahead of you.</p>`}</div>
+      <p class="note" style="text-align:center">Remember your number. This is not a diagnosis. If you feel worse while waiting, tell a nurse right away.</p>
+      <div class="btns" style="justify-content:center"><button class="btn" id="done">Done</button></div>`;
+  }
+  function render() {
+    root.innerHTML = `<header><div class="brand"><i></i>CheckIn GY <small>${esc(info ? info.clinic_name : "")}</small></div></header><main>${page()}</main>`;
+  }
+  const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : null; };
+  const readForm = () => { const m = {nm:"name",ag:"age",sx:"sex",ph:"phone",ei:"eid",tw:"triedWhat",al:"allergy",md:"meds",nt:"notes"}; for (const id in m) { const v = val(id); if (v !== null) cur[m[id]] = v.slice(0, 600); } };
+  const bump = () => { clearTimeout(idle); if (step > 0 && step < 4) idle = setTimeout(restart, 120000); };
+
+  root.addEventListener("click", async e => {
+    const t = e.target.closest("button, .part"); if (!t) return;
+    const c = t.classList, txt = t.textContent; readForm(); bump();
+    if (t.id === "next") { step++; reg = null; scrollTo(0, 0); }
+    else if (t.id === "back") { step--; scrollTo(0, 0); }
+    else if (t.id === "finish") {
+      busy = true; error = ""; render();
+      const p = JSON.parse(JSON.stringify(cur));
+      for (const r in p.sym) if (!p.sym[r].length) { delete p.sym[r]; delete p.side[r]; delete p.ptype[r]; }
+      const tr = triage(p);
+      const { data, error: er } = await sb.rpc("kiosk_check_in", {p_kiosk_key: key, p_patient: p, p_level: tr.lvl, p_flags: [...tr.red, ...tr.amber]});
+      busy = false;
+      if (er || !data || !data[0]) { error = "Sorry, we couldn't send your check-in. Please try again or see the nurse's desk."; render(); return; }
+      result = data[0]; step = 4; clearTimeout(idle); resetT = setTimeout(restart, 30000); scrollTo(0, 0);
+    }
+    else if (t.id === "done") return restart();
+    else if (t.id === "vf") view = "front";
+    else if (t.id === "vb") view = "back";
+    else if (t.dataset.r) { reg = t.dataset.r; render(); const sp = document.getElementById("sympanel"); if (sp && innerWidth < 640) sp.scrollIntoView({block: "start"}); return; }
+    else if (c.contains("sym")) { const s = t.dataset.s, a = cur.sym[reg] = cur.sym[reg] || []; const i = a.indexOf(s); i < 0 ? a.push(s) : a.splice(i, 1); }
+    else if (c.contains("side")) cur.side[reg] = txt;
+    else if (c.contains("ptype")) cur.ptype[reg] = cur.ptype[reg] === txt ? "" : txt;
+    else if (c.contains("dur")) cur.dur = txt;
+    else if (c.contains("trend")) cur.trend = txt;
+    else if (c.contains("tried")) cur.tried = txt;
+    else if (c.contains("cond")) { const i = cur.cond.indexOf(txt); i < 0 ? cur.cond.push(txt) : cur.cond.splice(i, 1); }
+    else if (c.contains("preg")) cur.preg = txt;
+    else if (c.contains("smoke")) cur.smoke = txt;
+    else if (c.contains("pn")) cur.pain = +txt;
+    else return;
+    render();
+  });
+  root.addEventListener("input", bump);
+  render();
+  sb.rpc("kiosk_info", {p_kiosk_key: key}).then(({data, error: er}) => {
+    if (er || !data || !data[0]) { error = "This kiosk link is not active. Ask the clinic admin to check the kiosk key."; render(); return; }
+    info = data[0]; render();
+  });
+}
+
+// ===================== WAITING-ROOM DISPLAY =====================
+function startDisplay(code) {
+  let board = null, lastKey = "", sound = false, flash = false, failed = false;
+  const speak = (n, room) => { if (!sound) return;
+    try { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.setValueAtTime(.2, a.currentTime); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + .8); o.start(); o.stop(a.currentTime + .8); } catch(e) {}
+    try { const u = new SpeechSynthesisUtterance("Number " + n + (room ? ", please go to " + room : "")); speechSynthesis.speak(u); } catch(e) {} };
+  function render() {
+    const c = board ? board.called : [], now = c[0], prev = c.slice(1, 6);
+    root.innerHTML = `<div class="tv"><header><div class="brand"><i></i>CheckIn GY <small>${esc(board ? board.clinic : "")}</small></div>
+      <nav>${sound ? "" : `<button class="pill" id="snd">Tap to turn on sound</button>`}</nav></header>
+      <div class="tvmain"><div class="now${flash ? " flash" : ""}">${now ? `<div class="lab">Now calling</div><div class="big">${esc(now.ticket)}</div>${now.room ? `<div class="room">${esc(now.room)}</div>` : ""}` : `<div class="lab">${failed ? "Reconnecting…" : "Welcome. Please check in at the kiosk."}</div>`}</div>
+      <div class="prev"><h2>Recently called</h2>${prev.length ? `<ol>${prev.map(x => `<li><span>${esc(x.ticket)}</span><span>${esc(x.room || "")}</span></li>`).join("")}</ol>` : `<p style="opacity:.7">—</p>`}</div></div>
+      <div class="tvfoot"><span>${board ? esc(board.waiting) + " waiting" : ""}</span><span>${new Date().toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</span></div></div>`;
+  }
+  async function poll() {
+    const { data, error } = await sb.rpc("display_board", {p_code: code});
+    failed = !!error || !data;
+    if (data) { board = data; const top = data.called[0], k = top ? top.ticket + "|" + top.called_at : "";
+      if (k && lastKey && k !== lastKey) { flash = true; speak(top.ticket, top.room); setTimeout(() => { flash = false; render(); }, 3200); }
+      lastKey = k; }
+    render();
+  }
+  root.addEventListener("click", e => { if (e.target.id === "snd") { sound = true; try { speechSynthesis.speak(new SpeechSynthesisUtterance("Sound on")); } catch(er) {} render(); } });
+  poll(); setInterval(poll, 5000);
+}
+
+// ===================== STAFF (NURSE + DOCTOR) =====================
+function startStaff() {
+  let me = null, clinic = null, rows = [], tab = "nurse", openId = null, live = true, msg = "", loginErr = "", busy = false, channel = null;
+  const levelOf = r => r.level, open = () => rows.find(r => r.id === openId);
+  const sortQ = a => a.slice().sort((x, y) => x.level - y.level || new Date(x.created_at) - new Date(y.created_at));
+
+  function loginPage() {
+    return `<header><div class="brand"><i></i>CheckIn GY <small>Staff</small></div></header><main>
+      <form class="card" id="login"><h2>Staff sign in</h2><p class="sub">Nurses and doctors sign in to see the patient queue.</p>
+      <label for="em">Email</label><input id="em" type="email" autocomplete="username" required>
+      <div style="height:12px"></div><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+      ${loginErr ? `<div class="err">${esc(loginErr)}</div>` : ""}
+      <div class="btns"><button class="btn" ${busy ? "disabled" : ""}>${busy ? "Signing in…" : "Sign in"}</button></div>
+      <p class="note" style="margin-top:22px">Other screens: <a href="?kiosk=${DEMO_KIOSK}">Demo patient kiosk</a> · <a href="?display=${DEMO_CLINIC}">Demo waiting-room TV</a></p></form></main>`;
+  }
+
+  function slip(r) {
+    const p = r.patient || {}, v = r.vitals || {}, vf = vitFlags(v), t = triage(p, v);
+    const bad = k => vf.some(f => ({sys:/BP/, t:/Temp/, o2:/Oxygen/, hr:/Pulse/, bs:/Sugar/})[k]?.test(f));
+    const vbox = (k, l, ph) => `<div class="${bad(k) ? "bad" : ""}"><label for="v_${k}">${l}</label><input id="v_${k}" class="vin" data-k="${k}" inputmode="decimal" placeholder="${ph}" value="${esc(v[k] || "")}"></div>`;
+    const asks = [...new Set(Object.keys(p.sym || {}).flatMap(k => R[k] ? R[k].ask : []))];
+    const reasons = [...new Set([...(r.flags || []), ...vf])];
+    const status = r.status === "called" ? `<span class="tag called">Called · ${esc(r.room || "")}</span>` : r.status === "seen" ? `<span class="tag">Seen</span>` : r.status === "left" ? `<span class="tag">Left</span>` : "";
+    return `<div class="slip"><div class="top"><div><b>#${esc(r.ticket)}</b> &nbsp;${esc(p.name || "No name")}</div>
+      <div><span class="tag L${r.level}">${LV[r.level]}</span> ${status} <span style="color:var(--mut)">· in ${esc(clock(r.created_at))} · ${minsSince(r.created_at)} min</span></div></div>
+      <div class="in"><p class="summary">${esc(summaryOf(p))}</p>
+      ${reasons.length ? `<dl><dt>Why flagged</dt><dd class="${r.level === 1 ? "flags" : ""}">${esc(reasons.join(" · "))}</dd></dl>` : ""}
+      <p class="sec">Priority</p><div class="chips" style="margin-bottom:16px">${[1,2,3].map(l => `<button class="chip setlvl" data-l="${l}" aria-pressed="${r.level === l}">${LV[l]}</button>`).join("")}</div>
+      <p class="sec">Vital signs</p>
+      <div class="vit">${vbox("sys","BP top","120")}${vbox("dia","BP bottom","80")}${vbox("hr","Pulse","72")}${vbox("t","Temp °C","37.0")}${vbox("o2","Oxygen %","98")}${vbox("bs","Sugar mmol/L","6.0")}${vbox("wt","Weight kg","70")}</div>
+      <div class="btns" style="margin:10px 0 18px"><button class="btn sm ghost" id="savev">Save vitals</button>${t.lvl < r.level ? `<span class="note">Vitals suggest ${LV[t.lvl].toLowerCase()} — saving will raise priority.</span>` : ""}</div>
+      <div class="cols"><div><p class="sec">Symptoms</p><dl>
+      ${Object.keys(p.sym || {}).map(k => `<dt>${esc(R[k] ? R[k].name : k)}</dt><dd>${esc(p.sym[k].join(", "))}${(p.side||{})[k] ? ` · <b>${esc(p.side[k])}</b>` : ""}${(p.ptype||{})[k] ? ` · ${esc(p.ptype[k].toLowerCase())}` : ""}</dd>`).join("")}
+      <dt>Started</dt><dd>${esc(p.dur)} · ${esc(p.trend)}</dd><dt>Pain</dt><dd>${esc(p.pain)}/10</dd>
+      <dt>Tried</dt><dd>${p.tried === "Yes" ? esc(p.triedWhat || "Yes") : "Nothing"}</dd>
+      ${p.notes ? `<dt>Notes</dt><dd>“${esc(p.notes)}”</dd>` : ""}</dl></div>
+      <div><p class="sec">History</p><dl><dt>Age / sex</dt><dd>${esc(p.age || "—")} · ${esc(p.sex || "—")}</dd>
+      <dt>Conditions</dt><dd>${esc((p.cond || []).join(", ") || "None reported")}</dd>${p.preg ? `<dt>Pregnant</dt><dd>${esc(p.preg)}</dd>` : ""}
+      <dt>Allergies</dt><dd${p.allergy && !/^none$/i.test(p.allergy) ? ' class="flags"' : ""}>${esc(p.allergy || "Not stated")}</dd>
+      <dt>Medicines</dt><dd>${esc(p.meds || "None stated")}</dd><dt>Smokes</dt><dd>${esc(p.smoke || "—")}</dd>
+      ${p.phone ? `<dt>Phone</dt><dd>${esc(p.phone)}</dd>` : ""}${p.eid ? `<dt>eHealth / ID</dt><dd>${esc(p.eid)}</dd>` : ""}</dl></div></div>
+      ${asks.length ? `<p class="sec">Questions to ask</p><ul class="ask">${asks.map(a => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+      <p class="sec">Actions</p><div class="act">
+        <select id="room" aria-label="Room">${ROOMS.map(x => `<option ${r.room === x || (!r.room && x === (tab === "nurse" ? "Triage" : "Room 1")) ? "selected" : ""}>${x}</option>`).join("")}</select>
+        <button class="btn sm" id="call">${r.status === "called" ? "Call again" : "Call to room"}</button>
+        <button class="btn sm grn" id="seen">Mark seen</button>
+        ${r.status !== "waiting" ? `<button class="btn sm ghost" id="wait">Back to waiting</button>` : ""}
+        <button class="btn sm ghost" id="left">Left without being seen</button></div>
+      <p class="note">Patient-reported intake with automatic sorting. Not a diagnosis; clinical judgement decides.</p></div></div>`;
+  }
+
+  function staffPage() {
+    const active = rows.filter(r => r.status === "waiting" || r.status === "called"), q = sortQ(active);
+    const n = l => active.filter(r => r.level === l).length, seen = rows.filter(r => r.status === "seen").length;
+    const avg = active.length ? Math.round(active.reduce((s, r) => s + minsSince(r.created_at), 0) / active.length) : 0;
+    const o = open();
+    const list = q.length ? `<table class="stack"><thead><tr><th>No.</th><th>Patient</th><th>Main problem</th><th>Priority</th><th class="r">Wait</th><th></th></tr></thead><tbody>
+      ${q.map(r => { const p = r.patient || {}, main = Object.values(p.sym || {}).flat()[0] || "—";
+        return `<tr class="${r.id === openId ? "open" : ""}"><td><b>${esc(r.ticket)}</b></td><td>${esc(p.name || "No name")}${p.age ? ", " + esc(p.age) : ""}</td><td>${esc(main)}</td>
+        <td><span class="tag L${r.level}">${LV[r.level]}</span>${r.status === "called" ? ` <span class="tag called">${esc(r.room || "Called")}</span>` : ""}</td><td class="r">${minsSince(r.created_at)} min</td><td><button class="op" data-id="${esc(r.id)}">Open</button></td></tr>`; }).join("")}
+      </tbody></table>` : `<p class="empty">No one is waiting right now. New check-ins appear here automatically.</p>`;
+    return `<header><div class="brand"><i></i>CheckIn GY <small>${esc(clinic ? clinic.name : "")}</small></div>
+      <nav><button class="pill" id="tn" aria-pressed="${tab==="nurse"}">Nurse triage</button><button class="pill" id="td" aria-pressed="${tab==="doctor"}">Doctor</button>
+      <span class="live${live ? "" : " off"}">${live ? "Live" : "Offline"}</span>
+      <span style="color:var(--mut);font-size:15px">${esc(me.full_name)}</span><button class="pill" id="out">Sign out</button></nav></header>
+      <main class="wide">
+      <div class="stats"><div><b>${active.length}</b><span>waiting now</span></div><div><b style="color:var(--red)">${n(1)}</b><span>emergency</span></div><div><b style="color:var(--amb)">${n(2)}</b><span>urgent</span></div><div><b>${avg} min</b><span>average wait</span></div><div><b>${seen}</b><span>seen today</span></div></div>
+      ${msg ? `<div class="err">${esc(msg)}</div>` : ""}
+      <div class="split"><div>
+        ${tab === "doctor" ? `<form class="lookup" id="lk"><input id="no" inputmode="numeric" placeholder="Ticket no." aria-label="Ticket number"><button class="btn">Open</button></form>` : ""}
+        <h2>${tab === "nurse" ? "Triage queue" : "Patients waiting"}</h2>${list}</div>
+        <div>${o ? slip(o) : `<div class="panel"><h3>${tab === "nurse" ? "Pick a patient to triage" : "Type a ticket number or pick a patient"}</h3><p class="note">Emergencies are listed first. A red banner on the kiosk sends those patients straight to the nurse's desk.</p></div>`}</div></div>
+      </main>`;
+  }
+  const render = () => { root.innerHTML = me ? staffPage() : loginPage(); };
+
+  async function load() {
+    const { data, error } = await sb.from("checkins").select("*").eq("day", todayGY()).order("created_at");
+    if (error) { live = false; msg = "Couldn't load the queue. Check your internet connection."; } else { rows = data; live = true; msg = ""; }
+    render();
+  }
+  async function boot(session) {
+    if (!session) { me = null; render(); return; }
+    const { data: st } = await sb.from("staff").select("full_name, role, clinic_id").eq("user_id", session.user.id).maybeSingle();
+    if (!st) { loginErr = "This account is not linked to a clinic yet. Ask your clinic admin."; await sb.auth.signOut(); me = null; render(); return; }
+    me = st; tab = st.role === "doctor" ? "doctor" : "nurse";
+    const { data: c } = await sb.from("clinics").select("name").eq("id", st.clinic_id).maybeSingle(); clinic = c;
+    await load();
+    if (!channel) channel = sb.channel("checkins-live").on("postgres_changes", {event: "*", schema: "public", table: "checkins"}, () => load())
+      .subscribe(s => { live = s === "SUBSCRIBED"; render(); });
+  }
+  async function update(patch) {
+    const r = open(); if (!r) return;
+    const { error } = await sb.from("checkins").update(patch).eq("id", r.id);
+    if (error) { msg = "Couldn't save that change. Try again."; render(); return; }
+    await load();
+  }
+
+  root.addEventListener("submit", async e => {
+    e.preventDefault();
+    if (e.target.id === "login") {
+      busy = true; loginErr = ""; render();
+      const em = e.target.querySelector("#em"), pw = e.target.querySelector("#pw");
+      const { data, error } = await sb.auth.signInWithPassword({email: em ? em.value.trim() : "", password: pw ? pw.value : ""});
+      busy = false;
+      if (error) { loginErr = "Wrong email or password."; render(); return; }
+      boot(data.session);
+    } else if (e.target.id === "lk") {
+      const n = parseInt(document.getElementById("no").value, 10), r = rows.find(x => x.ticket === n);
+      if (r) { openId = r.id; msg = ""; } else msg = "No ticket " + (isNaN(n) ? "" : n) + " today.";
+      render();
+    }
+  });
+  root.addEventListener("click", async e => {
+    const t = e.target.closest("button"); if (!t || !me) return;
+    const r = open();
+    if (t.id === "tn") { tab = "nurse"; render(); }
+    else if (t.id === "td") { tab = "doctor"; render(); }
+    else if (t.id === "out") { await sb.auth.signOut(); if (channel) { sb.removeChannel(channel); channel = null; } me = null; rows = []; openId = null; render(); }
+    else if (t.classList.contains("op")) { openId = t.dataset.id; render(); if (innerWidth < 900) document.querySelector(".slip")?.scrollIntoView({block: "start"}); }
+    else if (!r) return;
+    else if (t.classList.contains("setlvl")) update({level: +t.dataset.l});
+    else if (t.id === "savev") {
+      const v = {}; document.querySelectorAll(".vin").forEach(i => { const x = i.value.trim().slice(0, 8); if (x) v[i.dataset.k] = x; });
+      const tr = triage(r.patient || {}, v), flags = [...new Set([...(r.flags || []), ...vitFlags(v)])];
+      update({vitals: v, level: Math.min(r.level, tr.lvl), flags});
+    }
+    else if (t.id === "call") update({status: "called", room: document.getElementById("room").value});
+    else if (t.id === "seen") { await update({status: "seen"}); openId = null; render(); }
+    else if (t.id === "wait") update({status: "waiting", room: null});
+    else if (t.id === "left") { await update({status: "left"}); openId = null; render(); }
+  });
+  setInterval(() => { if (me) load(); }, 30000);
+  render();
+  sb.auth.getSession().then(({data}) => boot(data.session));
+}
+
+// ===== Router =====
+if (Q.get("kiosk")) startKiosk(Q.get("kiosk"));
+else if (Q.get("display")) startDisplay(Q.get("display"));
+else startStaff();
+}
+</script>
+</body>
+</html>
