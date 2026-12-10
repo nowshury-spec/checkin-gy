@@ -507,3 +507,24 @@ end $$;
 drop trigger if exists checkins_doctor_note on public.checkins;
 create trigger checkins_doctor_note before update on public.checkins for each row execute function public.guard_doctor_note();
 revoke execute on function public.guard_doctor_note() from public, anon, authenticated;
+
+------------------------------------------------------------------
+-- 11. Reception sees the last 24 hours; doctors see full history
+------------------------------------------------------------------
+-- Reception (nurse) accounts can only read and change the last 24 hours of check-ins (the day's queue).
+-- Doctor accounts can read their clinic's full history, for records and downloads.
+create or replace function public.my_role() returns text
+language sql stable security definer set search_path = '' as $$
+  select role from public.staff where user_id = (select auth.uid())
+$$;
+revoke execute on function public.my_role() from public, anon;
+grant execute on function public.my_role() to authenticated;
+
+drop policy if exists "staff read checkins" on public.checkins;
+create policy "staff read checkins" on public.checkins for select to authenticated
+  using (clinic_id = (select public.my_clinic()) and ((select public.my_role()) = 'doctor' or created_at > now() - interval '24 hours'));
+drop policy if exists "staff update checkins" on public.checkins;
+create policy "staff update checkins" on public.checkins for update to authenticated
+  using (clinic_id = (select public.my_clinic()) and ((select public.my_role()) = 'doctor' or created_at > now() - interval '24 hours'))
+  with check (clinic_id = (select public.my_clinic()));
+create index if not exists checkins_clinic_day on public.checkins(clinic_id, day);

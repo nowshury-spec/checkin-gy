@@ -105,3 +105,15 @@ The two tabs now do different jobs.
 | Download records for the EHR (FHIR) | No | Yes |
 
 Reception staff still see the patient details they need for triage on screen, so this controls the app's tools, not what someone could copy by hand from the screen.
+
+## Downloading records
+
+Doctor accounts have a **Download records** panel on the Doctor screen: pick **From** and **To** dates (up to one year at a time), then:
+
+- **Spreadsheet (Excel):** a CSV file that opens in Excel or Google Sheets, one row per check-in with 40 columns: patient details, symptoms, warning signs, priority and its changes, vital signs, times (arrived, sent to doctor, called, seen, minutes until seen), status, and the patient's and doctor's notes.
+- **Health record file (FHIR):** the same visits as an HL7 FHIR R4 bundle for import into an EHR.
+
+Who can read what is enforced in the database:
+- **Doctor accounts** can read their own clinic's full history.
+- **Reception / nurse accounts** can only read check-ins from the last 24 hours (the day's queue), so they can't pull old records even outside the app.
+- **No one** can read another clinic's records, and the platform admin can't read patient records at all.

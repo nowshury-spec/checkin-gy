@@ -604,6 +604,41 @@ function startDisplay(code) {
 function startStaff() {
   const dg = {}; // repeat-emergency counts, fetched once per patient
   const sel = new Set(); // reception: patients ticked to move on together
+  let exFrom = "", exTo = "", exMsg = ""; // doctor: download records for a date range
+  async function fetchRange(from, to) { // every check-in of this clinic between two days, 1,000 at a time
+    let all = [];
+    for (let i = 0; ; i += 1000) {
+      const { data, error } = await sb.from("checkins").select("*").gte("day", from).lte("day", to).order("created_at").range(i, i + 999);
+      if (error) throw error; all = all.concat(data || []); if (!data || data.length < 1000) return all; } }
+  const csvCell = v => { let x = v == null ? "" : String(v); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x; // stop spreadsheet formulas
+    return /[",\n\r]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+  function toCsv(list) {
+    const cols = [["Date", r => r.day], ["Arrived", r => clock(r.created_at)], ["Ticket", r => r.ticket], ["Offline code", r => r.offline_ref], ["Checked in via", r => r.via === "home" ? "Home" : "Kiosk"],
+      ["Name", r => r.patient.name], ["Age", r => r.patient.age], ["Sex", r => r.patient.sex], ["Phone", r => r.patient.phone], ["eHealth / ID", r => r.patient.eid],
+      ["Priority at check-in", r => LV[r.first_level || r.level]], ["Final priority", r => LV[r.level]], ["Priority changes", r => (r.level_log || []).map(h => `${LV[h.from]} to ${LV[h.to]} by ${h.by} at ${clock(h.at)}`).join("; ")],
+      ["Summary", r => summaryOf(r.patient)], ["Symptoms", r => Object.keys(r.patient.sym || {}).map(k => (R[k] ? R[k].name : k) + ": " + r.patient.sym[k].join(", ")).join("; ")],
+      ["Started", r => r.patient.dur], ["Trend", r => r.patient.trend], ["Pain (0-10)", r => r.patient.pain], ["Warning signs", r => (r.flags || []).join("; ")],
+      ["Allergies", r => r.patient.allergy], ["Conditions", r => (r.patient.cond || []).join("; ")], ["Medicines", r => r.patient.meds], ["Pregnant", r => r.patient.preg], ["Smokes", r => r.patient.smoke],
+      ["BP top", r => (r.vitals || {}).sys], ["BP bottom", r => (r.vitals || {}).dia], ["Pulse", r => (r.vitals || {}).hr], ["Temp (C)", r => (r.vitals || {}).t], ["Oxygen (%)", r => (r.vitals || {}).o2],
+      ["Sugar (mmol/L)", r => (r.vitals || {}).bs], ["Weight (kg)", r => (r.vitals || {}).wt],
+      ["Sent to doctor", r => r.ready_at ? clock(r.ready_at) : ""], ["Sent by", r => r.ready_by], ["Called", r => r.called_at ? clock(r.called_at) : ""], ["Room", r => r.room],
+      ["Seen", r => r.seen_at ? clock(r.seen_at) : ""], ["Minutes until seen", r => r.seen_at ? Math.round((new Date(r.seen_at) - new Date(r.created_at)) / 60000) : ""],
+      ["Status", r => ({waiting: "Waiting", called: "Called", seen: "Seen", left: "Left without being seen"})[r.status] || r.status], ["Patient's note", r => r.patient.notes], ["Doctor's note", r => r.doctor_note]];
+    const lines = [cols.map(c => csvCell(c[0])).join(",")].concat(list.map(r => { const rr = {...r, patient: r.patient || {}}; return cols.map(c => csvCell(c[1](rr))).join(","); }));
+    return "\ufeff" + lines.join("\r\n"); } // the mark at the start makes Excel read accents correctly
+  async function exportRange(kind) {
+    if (!isDoc()) return;
+    exFrom = (document.getElementById("exfrom") || {}).value || todayGY(); exTo = (document.getElementById("exto") || {}).value || todayGY();
+    if (exFrom > exTo) [exFrom, exTo] = [exTo, exFrom];
+    if ((new Date(exTo) - new Date(exFrom)) / 86400000 > 366) { exMsg = "Please pick up to one year at a time."; render(); return; }
+    exMsg = "Getting records…"; render();
+    let list; try { list = await fetchRange(exFrom, exTo); } catch (e) { exMsg = netFail(e) ? "No internet. Try again when the connection is back." : "Couldn't get the records. Try again."; render(); return; }
+    if (!list.length) { exMsg = "No check-ins between those dates."; render(); return; }
+    const name = "checkin-gy-" + (clinic && clinic.name ? clinic.name.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() + "-" : "") + exFrom + (exTo !== exFrom ? "-to-" + exTo : "");
+    if (kind === "csv") { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([toCsv(list)], {type: "text/csv;charset=utf-8"})); a.download = name + ".csv";
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+    else downloadJson(toFhir(list, clinic && clinic.name), name + ".fhir.json");
+    exMsg = "Downloaded " + list.length + " check-in" + (list.length === 1 ? "" : "s") + "."; render(); }
   let scan = null; // camera scanner for patients' own QR codes
   async function openScanner() {
     if (!("BarcodeDetector" in window) || !navigator.mediaDevices) { msg = "This device can't scan QR codes. Use a Samsung or other Android tablet with Chrome, or ask the patient to scan the code on the kiosk."; render(); return; }
@@ -902,7 +937,12 @@ function startStaff() {
       ${scan ? `<div class="panel" style="text-align:center"><h3>Point the camera at the patient's QR code</h3><video id="scanv" playsinline muted style="width:100%;max-width:480px;border-radius:14px;background:#000"></video>
         <div class="btns" style="justify-content:center"><button class="btn ghost" id="scanx">Cancel</button></div></div>` : ""}
       <div class="split"><div>${tools}${left}
-        ${doc && rows.length ? `<p style="margin-top:14px"><button class="btn sm ghost" id="fhirall">Download all of today's check-ins for EHR (FHIR)</button></p>` : ""}</div>
+        ${doc ? `<div class="panel" style="margin-top:20px"><h3 style="margin-top:0">Download records</h3>
+          <div class="act" style="align-items:end"><div><label for="exfrom">From</label><input type="date" id="exfrom" value="${esc(exFrom || todayGY())}" max="${todayGY()}"></div>
+            <div><label for="exto">To</label><input type="date" id="exto" value="${esc(exTo || todayGY())}" max="${todayGY()}"></div></div>
+          <div class="act" style="margin-top:10px"><button class="btn sm ghost" id="excsv">Spreadsheet (Excel)</button><button class="btn sm ghost" id="exfhir">Health record file (FHIR)</button></div>
+          ${exMsg ? `<p class="note" role="status" style="margin:8px 0 0">${esc(exMsg)}</p>` : ""}
+          <p class="note" style="margin:8px 0 0">All of this clinic's check-ins between the two dates, up to one year at a time. Only doctor accounts can download records.</p></div>` : ""}</div>
         <div>${o ? slip(o) : `<div class="panel"><h3>${doc ? "Pick a patient, or tap Call next patient" : "Pick a patient, or tap Call next patient"}</h3><p class="note">${doc ? "Patients the nurse has triaged are listed most urgent first, then by arrival time. Emergencies the nurse hasn't reached yet are shown in red at the top." : "Take vital signs, check the priority, then send each patient to the doctor. Emergencies are listed first."}</p></div>`}</div></div>
       </main>`;
   }
@@ -1044,6 +1084,8 @@ function startStaff() {
       await load(); return; }
     else if (t.id === "callnext") { const {triage: tq, ready: rq} = lists(), nx = nextUp(tab === "doctor" ? rq : tq); if (!nx) return;
       openId = nx.id; await update({status: "called", room: tab === "doctor" ? myRoom() : "Triage"}, nx); return; }
+    else if (t.id === "excsv") exportRange("csv");
+    else if (t.id === "exfhir") exportRange("fhir");
     else if (t.id === "fhirall") isDoc() && downloadJson(toFhir(rows, clinic && clinic.name), "checkin-gy-" + todayGY() + ".fhir.json");
     else if (!r) return;
     else if (t.id === "fhir1") isDoc() && downloadJson(toFhir([r], clinic && clinic.name), "checkin-gy-" + r.day + "-" + tk(r) + ".fhir.json");
@@ -1085,8 +1127,8 @@ function demoClient() {
   const ok = data => Promise.resolve({data, error: null});
   function from(table) {
     const f = [], b = {
-      select() { return b; }, order() { return b; }, gte() { return b; },
-      eq(k, v) { f.push([k, v]); return b; },
+      select() { return b; }, order() { return b; }, range() { return b; },
+      eq(k, v) { f.push([k, v, "eq"]); return b; }, gte(k, v) { f.push([k, v, "gte"]); return b; }, lte(k, v) { f.push([k, v, "lte"]); return b; },
       maybeSingle() { return ok(table === "staff" ? (Q.get("as") === "reception" ? {full_name: "Reception Demo", role: "nurse", clinic_id: CLINIC.id} : {full_name: "Dr. Demo", role: "doctor", clinic_id: CLINIC.id}) : table === "clinics" ? {name: CLINIC.name} : null); },
       update(patch) { return {eq(k, v) { const st = get(), r = st.rows.find(x => x[k] === v);
         if (r) { if (patch.status === "called" && r.status !== "called") r.called_at = new Date().toISOString();
@@ -1095,7 +1137,7 @@ function demoClient() {
           if (patch.level != null && patch.level !== r.level) r.level_log = [...(r.level_log || []), {from: r.level, to: patch.level, at: new Date().toISOString(), by: "Dr. Demo"}];
           Object.assign(r, patch); put(st); }
         return ok(null); }}; },
-      then(res, rej) { const rows = table === "checkins" ? get().rows.filter(r => f.every(([k, v]) => r[k] === v)) : [];
+      then(res, rej) { const rows = table === "checkins" ? get().rows.filter(r => f.every(([k, v, op]) => op === "gte" ? r[k] >= v : op === "lte" ? r[k] <= v : r[k] === v)) : [];
         return ok(JSON.parse(JSON.stringify(rows))).then(res, rej); }
     };
     return b;
