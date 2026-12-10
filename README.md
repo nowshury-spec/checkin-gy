@@ -22,3 +22,26 @@ Kiosks keep working when the internet drops.
 - Patient details are never kept in the app's saved copy; they stay on the tablet only until they're sent.
 
 Private hospital databases need the `-- 6. Offline mode` section of `supabase/install.sql` applied.
+
+## Export to health records (FHIR)
+
+Staff can download check-ins in **HL7 FHIR R4**, the standard used by OpenMRS, HAPI FHIR and most national EHR systems.
+
+- **One patient:** open the patient and tap **Download for EHR (FHIR)**.
+- **Whole day:** tap **Download all of today's check-ins for EHR (FHIR)** under the queue.
+
+Each file is a FHIR `transaction` Bundle that an EHR can import in one step. It contains:
+
+| CheckIn GY | FHIR resource |
+| --- | --- |
+| Patient name, sex, phone, eHealth/ID number, age | Patient |
+| The visit: ticket, priority, status, room, summary | Encounter (priority EM/UR/R) |
+| Symptoms per body area | Observation, LOINC 8661-1 (chief complaint) |
+| Pain score, duration, trend | Observation, LOINC 72514-3 |
+| Vital signs | Observation (vital-signs), LOINC + UCUM units |
+| Health conditions | Condition (unconfirmed, patient-reported) |
+| Allergies, daily medicines | AllergyIntolerance, MedicationStatement |
+| Pregnancy, smoking | Observation, LOINC 82810-3, 72166-2 |
+| Warning signs | Flag |
+
+Everything is marked as patient-reported, not a diagnosis. The file is built on the staff member's device from data they can already see.

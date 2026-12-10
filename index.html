@@ -230,6 +230,75 @@ const summaryOf = p => {
   return s;
 };
 
+// ===================== FHIR EXPORT =====================
+// Turns check-ins into an HL7 FHIR R4 transaction Bundle, the standard most electronic health record
+// systems (OpenMRS, HAPI FHIR, the Ministry's EHR) can import. Built on this device from data staff can already see.
+const newId = () => crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+const LOINC = "http://loinc.org", UCUM = "http://unitsofmeasure.org", CGY = "https://nowshury-spec.github.io/checkin-gy/fhir";
+function toFhir(list, facility) {
+  const entry = [], add = res => { const id = newId(); entry.push({fullUrl: "urn:uuid:" + id, resource: res, request: {method: "POST", url: res.resourceType}}); return "urn:uuid:" + id; };
+  const ENC = {waiting: "arrived", called: "in-progress", seen: "finished", left: "cancelled"};
+  const PRIO = {1: ["EM", "emergency"], 2: ["UR", "urgent"], 3: ["R", "routine"]};
+  const VIT = {sys: ["8480-6", "Systolic blood pressure", "mm[Hg]"], dia: ["8462-4", "Diastolic blood pressure", "mm[Hg]"], hr: ["8867-4", "Heart rate", "/min"],
+    t: ["8310-5", "Body temperature", "Cel"], o2: ["59408-5", "Oxygen saturation by pulse oximetry", "%"], bs: ["15074-8", "Glucose [Moles/volume] in Blood", "mmol/L"], wt: ["29463-7", "Body weight", "kg"]};
+  const vitalCat = [{coding: [{system: "http://terminology.hl7.org/CodeSystem/observation-category", code: "vital-signs"}]}];
+  const surveyCat = [{coding: [{system: "http://terminology.hl7.org/CodeSystem/observation-category", code: "survey"}]}];
+  for (const r of list) {
+    const p = r.patient || {}, v = r.vitals || {}, when = r.created_at, label = String(tk(r));
+    const name = String(p.name || "").trim(), parts = name.split(/\s+/).filter(Boolean);
+    const patient = {resourceType: "Patient",
+      identifier: [{system: CGY + "/ticket", value: r.day + "/" + label}, ...(p.eid ? [{type: {text: "eHealth or national ID"}, value: String(p.eid)}] : [])],
+      ...(name ? {name: [{text: name, ...(parts.length > 1 ? {family: parts[parts.length - 1], given: parts.slice(0, -1)} : {given: parts})}]} : {}),
+      ...(p.sex ? {gender: p.sex === "Female" ? "female" : p.sex === "Male" ? "male" : "unknown"} : {}),
+      ...(p.phone ? {telecom: [{system: "phone", value: String(p.phone), use: "mobile"}]} : {}),
+      ...(p.age !== "" && p.age != null ? {extension: [{url: CGY + "/reported-age", valueAge: {value: +p.age, unit: "years", system: UCUM, code: "a"}}]} : {})};
+    const pRef = {reference: add(patient)}, subj = {subject: pRef};
+    const enc = {resourceType: "Encounter", status: ENC[r.status] || "arrived",
+      class: {system: "http://terminology.hl7.org/CodeSystem/v3-ActCode", code: "AMB", display: "ambulatory"},
+      priority: {coding: [{system: "http://terminology.hl7.org/CodeSystem/v3-ActPriority", code: PRIO[r.level][0], display: PRIO[r.level][1]}], text: LV[r.level]},
+      identifier: [{system: CGY + "/ticket", value: r.day + "/" + label}], ...subj,
+      period: {start: when, ...(r.seen_at ? {end: r.seen_at} : {})},
+      reasonCode: [{text: summaryOf(p)}],
+      ...(r.room ? {location: [{location: {display: r.room}}]} : {}),
+      serviceProvider: {display: facility || "Clinic"}};
+    const eRef = {reference: add(enc)}, both = {...subj, encounter: eRef};
+    for (const reg in p.sym || {}) add({resourceType: "Observation", status: "final", category: surveyCat,
+      code: {coding: [{system: LOINC, code: "8661-1", display: "Chief complaint - Reported"}]}, ...both, effectiveDateTime: when,
+      valueString: p.sym[reg].join(", "), bodySite: {text: (R[reg] ? R[reg].name : reg) + ((p.side || {})[reg] && p.side[reg] !== "Not sure" ? " (" + p.side[reg].toLowerCase() + ")" : "")},
+      ...((p.ptype || {})[reg] ? {note: [{text: "Feels like: " + p.ptype[reg]}]} : {})});
+    if (p.pain != null) add({resourceType: "Observation", status: "final", category: surveyCat,
+      code: {coding: [{system: LOINC, code: "72514-3", display: "Pain severity - 0-10 verbal numeric rating [Score] - Reported"}]}, ...both, effectiveDateTime: when,
+      valueInteger: +p.pain, note: [{text: ["Started: " + (p.dur || "?"), p.trend, p.tried === "Yes" ? "Tried: " + (p.triedWhat || "unspecified") : ""].filter(Boolean).join(". ")}]});
+    for (const k in VIT) { const x = parseFloat(v[k]); if (!isFinite(x)) continue; const [code, disp, unit] = VIT[k];
+      add({resourceType: "Observation", status: "final", category: vitalCat, code: {coding: [{system: LOINC, code, display: disp}]}, ...both,
+        effectiveDateTime: r.updated_at || when, valueQuantity: {value: x, unit, system: UCUM, code: unit}}); }
+    for (const c of p.cond || []) add({resourceType: "Condition", ...subj,
+      clinicalStatus: {coding: [{system: "http://terminology.hl7.org/CodeSystem/condition-clinical", code: "active"}]},
+      verificationStatus: {coding: [{system: "http://terminology.hl7.org/CodeSystem/condition-ver-status", code: "unconfirmed"}]},
+      category: [{coding: [{system: "http://terminology.hl7.org/CodeSystem/condition-category", code: "problem-list-item"}]}],
+      code: {text: c}, note: [{text: "Reported by the patient at check-in"}], recordedDate: when});
+    if (p.allergy && !/^(none|no|nil|n\/a)$/i.test(p.allergy.trim())) add({resourceType: "AllergyIntolerance", patient: pRef,
+      verificationStatus: {coding: [{system: "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification", code: "unconfirmed"}]},
+      code: {text: p.allergy}, recordedDate: when});
+    if (p.meds && !/^(none|no|nil|n\/a)$/i.test(p.meds.trim())) add({resourceType: "MedicationStatement", status: "active", ...subj, context: eRef,
+      medicationCodeableConcept: {text: p.meds}, dateAsserted: when, informationSource: pRef});
+    if (p.preg === "Yes") add({resourceType: "Observation", status: "final", category: surveyCat,
+      code: {coding: [{system: LOINC, code: "82810-3", display: "Pregnancy status"}]}, ...both, effectiveDateTime: when, valueCodeableConcept: {text: "Possibly pregnant (patient-reported)"}});
+    if (p.smoke) add({resourceType: "Observation", status: "final", category: [{coding: [{system: "http://terminology.hl7.org/CodeSystem/observation-category", code: "social-history"}]}],
+      code: {coding: [{system: LOINC, code: "72166-2", display: "Tobacco smoking status"}]}, ...both, effectiveDateTime: when,
+      valueCodeableConcept: {text: p.smoke === "Yes" ? "Smoker" : p.smoke === "No" ? "Never smoker" : "Former smoker"}});
+    for (const fl of r.flags || []) add({resourceType: "Flag", status: r.status === "seen" || r.status === "left" ? "inactive" : "active",
+      category: [{coding: [{system: "http://terminology.hl7.org/CodeSystem/flag-category", code: "clinical"}]}],
+      code: {text: fl}, ...subj, encounter: eRef, period: {start: when}});
+    if (p.notes) add({resourceType: "Observation", status: "final", category: surveyCat, code: {text: "Patient's note to the doctor"}, ...both, effectiveDateTime: when, valueString: p.notes});
+  }
+  return {resourceType: "Bundle", type: "transaction", timestamp: new Date().toISOString(),
+    meta: {tag: [{system: CGY, code: "checkin-gy", display: "CheckIn GY self check-in (patient-reported, not a diagnosis)"}]}, entry};
+}
+const downloadJson = (obj, filename) => { const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], {type: "application/fhir+json"})); a.download = filename;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); };
+
 // ===================== KIOSK =====================
 function startKiosk(key) {
   const STEPN = ["About you","Where is the problem","Details","Health history","Your number"];
@@ -597,7 +666,8 @@ function startStaff() {
         <button class="btn sm grn" id="seen">Mark seen</button>
         ${p.phone ? `<button class="btn sm ghost" id="wa">WhatsApp: your turn</button>` : ""}
         ${r.status !== "waiting" ? `<button class="btn sm ghost" id="wait">Back to waiting</button>` : ""}
-        <button class="btn sm ghost" id="left">Left without being seen</button></div>
+        <button class="btn sm ghost" id="left">Left without being seen</button>
+        <button class="btn sm ghost" id="fhir1" title="Download this check-in in the HL7 FHIR format used by health record systems">Download for EHR (FHIR)</button></div>
       <p class="note">Patient-reported intake with automatic sorting. Not a diagnosis; clinical judgement decides.</p></div></div>`;
   }
 
@@ -617,7 +687,8 @@ function startStaff() {
       ${msg ? `<div class="err">${esc(msg)}</div>` : ""}
       <div class="split"><div>
         ${tab === "doctor" ? `<form class="lookup" id="lk"><input id="no" autocapitalize="characters" placeholder="Ticket no. or code" aria-label="Ticket number"><button class="btn">Open</button></form>` : ""}
-        <h2>${tab === "nurse" ? "Triage queue" : "Patients waiting"}</h2>${list}</div>
+        <h2>${tab === "nurse" ? "Triage queue" : "Patients waiting"}</h2>${list}
+        ${rows.length ? `<p style="margin-top:14px"><button class="btn sm ghost" id="fhirall">Download all of today's check-ins for EHR (FHIR)</button></p>` : ""}</div>
         <div>${o ? slip(o) : `<div class="panel"><h3>${tab === "nurse" ? "Pick a patient to triage" : "Type a ticket number or pick a patient"}</h3><p class="note">Emergencies are listed first. A red banner on the kiosk sends those patients straight to the nurse's desk.</p></div>`}</div></div>
       </main>`;
   }
@@ -746,7 +817,9 @@ function startStaff() {
       const text = `Hello${first ? " " + first : ""}, this is ${clinic ? clinic.name : "the clinic"}. Ticket ${tk(r)}: it's your turn. Please come to ${room} now.`;
       window.open("https://wa.me/" + d + "?text=" + encodeURIComponent(text), "_blank", "noopener"); }
     else if (t.classList.contains("op")) { openId = t.dataset.id; render(); if (innerWidth < 900) document.querySelector(".slip")?.scrollIntoView({block: "start"}); }
+    else if (t.id === "fhirall") downloadJson(toFhir(rows, clinic && clinic.name), "checkin-gy-" + todayGY() + ".fhir.json");
     else if (!r) return;
+    else if (t.id === "fhir1") downloadJson(toFhir([r], clinic && clinic.name), "checkin-gy-" + r.day + "-" + tk(r) + ".fhir.json");
     else if (t.classList.contains("setlvl")) update({level: +t.dataset.l});
     else if (t.id === "savev") {
       const v = {}; document.querySelectorAll(".vin").forEach(i => { const x = i.value.trim().slice(0, 8); if (x) v[i.dataset.k] = x; });
