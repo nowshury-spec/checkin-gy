@@ -86,6 +86,7 @@ The two tabs now do different jobs.
 **Reception** (accounts with the *Reception / nurse* role see only this screen)
 - **Needs triage:** new arrivals, most urgent first, then by arrival time. **Call next to triage** calls the next one to the Triage room.
 - The patient's record puts the nurse's work first: **1. Vital signs** (dangerous readings raise priority), **2. Priority** with its history, allergies and conditions, then **3. Triage done: send to doctor**, which saves the vitals and moves the patient to the doctor's list. They keep their place in line.
+- **Move several at once:** tick patients in the Needs triage list (or the top box for everyone), then **Send N to the doctor**. Each keeps their place in line; the panel notes how many have no vital signs yet.
 - **Sent to the doctor:** patients already triaged; **Take back to triage** if needed.
 
 **Doctor**

@@ -70,6 +70,7 @@ input:focus,textarea:focus,button:focus-visible,select:focus{outline:3px solid v
 .arrq>div:last-child{flex:1 1 220px}.arrq .qr{width:150px;flex:none;background:#fff;border-radius:10px;padding:4px}.arrq .qr svg{display:block;width:100%;height:auto}
 .tvqr{position:fixed;left:max(3vw,16px);bottom:clamp(56px,7vh,90px);max-width:min(44vw,520px);display:flex;gap:16px;align-items:center;background:#fff;color:#111;border-radius:18px;padding:12px 16px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
 .tvqr .qr{width:min(15vw,170px);flex:none}.tvqr .qr svg{display:block;width:100%;height:auto}.tvqr b{font-size:clamp(16px,1.6vw,26px)}
+.pick,#pickall{width:24px;height:24px;margin:0;accent-color:var(--gold,#8a6d0b);cursor:pointer}
 .hist{list-style:none;padding:0;margin:0 0 14px;font-size:15px;color:var(--mut)}.hist li{padding:2px 0}
 .alert{background:var(--red);color:#fff;border-radius:14px;padding:14px 16px;font-weight:700;margin:14px 0 0}
 .err{background:var(--rsoft);color:var(--red);border-radius:12px;padding:12px 14px;margin:12px 0;font-weight:700}
@@ -605,6 +606,7 @@ function startDisplay(code) {
 // ===================== STAFF (NURSE + DOCTOR) =====================
 function startStaff() {
   const dg = {}; // repeat-emergency counts, fetched once per patient
+  const sel = new Set(); // reception: patients ticked to move on together
   let scan = null; // camera scanner for patients' own QR codes
   async function openScanner() {
     if (!("BarcodeDetector" in window) || !navigator.mediaDevices) { msg = "This device can't scan QR codes. Use a Samsung or other Android tablet with Chrome, or ask the patient to scan the code on the kiosk or TV."; render(); return; }
@@ -770,7 +772,10 @@ function startStaff() {
       theme: g("a_th") || "gold", seconds: Math.min(60, Math.max(5, parseInt(g("a_sec"), 10) || 12)), clinic_id: g("a_cl") || null,
       starts_on: g("a_st") || todayGY(), ends_on: g("a_en") || null}; };
   root.addEventListener("input", e => { if (tab === "ads" && e.target.closest("#adform")) { const pv = document.getElementById("adprev"); if (pv) pv.innerHTML = adCardHtml(readAdForm()); } });
-  root.addEventListener("change", e => { if (e.target.id === "myroom") { store.set("cgy-myroom", e.target.value); render(); return; } if (tab === "ads" && e.target.closest("#adform")) { const pv = document.getElementById("adprev"); if (pv) pv.innerHTML = adCardHtml(readAdForm()); } });
+  root.addEventListener("change", e => {
+    if (e.target.classList && e.target.classList.contains("pick")) { const id = e.target.dataset.id; e.target.checked ? sel.add(id) : sel.delete(id); render(); return; }
+    if (e.target.id === "pickall") { const tq = lists().triage; tq.forEach(r => e.target.checked ? sel.add(r.id) : sel.delete(r.id)); render(); return; }
+    if (e.target.id === "myroom") { store.set("cgy-myroom", e.target.value); render(); return; } if (tab === "ads" && e.target.closest("#adform")) { const pv = document.getElementById("adprev"); if (pv) pv.innerHTML = adCardHtml(readAdForm()); } });
   const levelOf = r => r.level, open = () => rows.find(r => r.id === openId);
   const sortQ = a => a.slice().sort((x, y) => x.level - y.level || new Date(x.created_at) - new Date(y.created_at));
 
@@ -858,9 +863,9 @@ function startStaff() {
   }
   const slip = r => tab === "doctor" && isDoc() ? doctorSlip(r) : nurseSlip(r);
 
-  const table = (list, empty) => list.length ? `<table class="stack"><thead><tr><th>No.</th><th>Patient</th><th>Main problem</th><th>Priority</th><th class="r">Wait</th><th></th></tr></thead><tbody>
+  const table = (list, empty, pick) => list.length ? `<table class="stack"><thead><tr>${pick ? `<th style="width:2.4em"><input type="checkbox" id="pickall" aria-label="Select everyone" ${list.every(r => sel.has(r.id)) ? "checked" : ""}></th>` : ""}<th>No.</th><th>Patient</th><th>Main problem</th><th>Priority</th><th class="r">Wait</th><th></th></tr></thead><tbody>
       ${list.map(r => { const p = r.patient || {}, main = Object.values(p.sym || {}).flat()[0] || "—";
-        return `<tr class="${r.id === openId ? "open" : ""}"><td><b>${esc(tk(r))}</b></td><td>${esc(p.name || "No name")}${p.age ? ", " + esc(p.age) : ""}</td><td>${esc(main)}</td>
+        return `<tr class="${r.id === openId ? "open" : ""}">${pick ? `<td><input type="checkbox" class="pick" data-id="${esc(r.id)}" aria-label="Select ${esc(tk(r))}" ${sel.has(r.id) ? "checked" : ""}></td>` : ""}<td><b>${esc(tk(r))}</b></td><td>${esc(p.name || "No name")}${p.age ? ", " + esc(p.age) : ""}</td><td>${esc(main)}</td>
         <td><span class="tag L${r.level}">${LV[r.level]}</span>${r.status === "called" ? ` <span class="tag called">${esc(r.room || "Called")}</span>` : ""}</td><td class="r">${minsSince(r.created_at)} min</td><td><button class="op" data-id="${esc(r.id)}">Open</button></td></tr>`; }).join("")}
       </tbody></table>` : `<p class="empty">${empty}</p>`;
   const lists = () => { const active = rows.filter(r => r.status === "waiting" || r.status === "called");
@@ -886,7 +891,13 @@ function startStaff() {
       ? `${emNot.length ? `<h2 style="color:var(--red)">Emergency, not triaged yet</h2>${table(emNot, "")}` : ""}
          <h2>Ready for you</h2>${table(rq, "No one is ready yet. Patients appear here when the nurse finishes triage.")}
          ${tq.length - emNot.length > 0 ? `<p class="note">${tq.length - emNot.length} more ${tq.length - emNot.length === 1 ? "patient is" : "patients are"} still with the nurse.</p>` : ""}`
-      : `<h2>Needs triage</h2>${table(tq, "No one is waiting for triage. New check-ins appear here automatically.")}
+      : `<h2>Needs triage</h2>${(() => { [...sel].forEach(id => { if (!tq.some(r => r.id === id)) sel.delete(id); });
+          const picked = tq.filter(r => sel.has(r.id)), noVit = picked.filter(r => !Object.keys(r.vitals || {}).length).length;
+          return picked.length ? `<div class="panel" style="padding:12px 16px;margin-bottom:12px" role="status"><b>${picked.length} selected</b>
+            <div class="act" style="margin-top:8px"><button class="btn sm grn" id="bulkready">Send ${picked.length} to the doctor</button><button class="btn sm ghost" id="bulkclear">Clear</button></div>
+            ${noVit ? `<p class="note" style="margin:8px 0 0">${noVit} of them ${noVit === 1 ? "has" : "have"} no vital signs yet. They keep their place in line either way.</p>` : ""}</div>` : ""; })()}
+         ${table(tq, "No one is waiting for triage. New check-ins appear here automatically.", true)}
+         ${tq.length > 1 && !sel.size ? `<p class="note">Tick several patients to send them to the doctor together.</p>` : ""}
          ${rq.length ? `<h2 style="margin-top:24px">Sent to the doctor</h2>${table(rq, "")}` : ""}`;
     return `${navHtml()}
       <main class="wide">
@@ -1026,6 +1037,15 @@ function startStaff() {
     else if (t.classList.contains("op")) { openId = t.dataset.id; render(); if (innerWidth < 900) document.querySelector(".slip")?.scrollIntoView({block: "start"}); }
     else if (t.id === "scanbtn") { msg = ""; scanOk = ""; openScanner(); }
     else if (t.id === "scanx") closeScanner();
+    else if (t.id === "bulkclear") { sel.clear(); render(); }
+    else if (t.id === "bulkready") { const picked = lists().triage.filter(x => sel.has(x.id)); if (!picked.length) return;
+      t.disabled = true; t.textContent = "Sending…";
+      const res = await Promise.all(picked.map(x => sb.from("checkins").update({ready_at: new Date().toISOString(),
+        ...(x.status === "called" && x.room === "Triage" ? {status: "waiting", room: null} : {})}).eq("id", x.id)));
+      const bad = res.filter(x => x.error).length; sel.clear();
+      if (picked.some(x => x.id === openId)) openId = null;
+      msg = bad ? "Couldn't send " + bad + " of them. Try again." : ""; scanOk = bad ? "" : "Sent " + picked.length + " patient" + (picked.length === 1 ? "" : "s") + " to the doctor. They keep their place in line.";
+      await load(); return; }
     else if (t.id === "callnext") { const {triage: tq, ready: rq} = lists(), nx = nextUp(tab === "doctor" ? rq : tq); if (!nx) return;
       openId = nx.id; await update({status: "called", room: tab === "doctor" ? myRoom() : "Triage"}, nx); return; }
     else if (t.id === "fhirall") isDoc() && downloadJson(toFhir(rows, clinic && clinic.name), "checkin-gy-" + todayGY() + ".fhir.json");
