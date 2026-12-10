@@ -462,3 +462,32 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke execute on function public.home_status(uuid) from public;
 grant execute on function public.home_status(uuid) to anon, authenticated;
+
+------------------------------------------------------------------
+-- 9. Separate nurse and doctor screens
+------------------------------------------------------------------
+-- Separate nurse and doctor screens: the nurse marks a patient "ready for the doctor" after triage,
+-- and the doctor can keep a short note on the visit.
+alter table public.checkins add column if not exists ready_at timestamptz;
+alter table public.checkins add column if not exists ready_by text;
+alter table public.checkins add column if not exists doctor_note text;
+alter table public.checkins add constraint checkins_doctor_note_len check (doctor_note is null or length(doctor_note) <= 4000);
+
+create or replace function public.stamp_checkin() returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_name text := coalesce((select full_name from public.staff where user_id = auth.uid()), 'Staff');
+begin
+  new.updated_by := auth.uid();
+  new.clinic_id := old.clinic_id; new.ticket := old.ticket; new.day := old.day; new.created_at := old.created_at;
+  new.offline_id := old.offline_id; new.offline_ref := old.offline_ref; new.via := old.via; new.first_level := old.first_level;
+  new.level_log := old.level_log;
+  if new.level is distinct from old.level then
+    new.level_log := old.level_log || jsonb_build_array(jsonb_build_object('from', old.level, 'to', new.level, 'at', now(), 'by', v_name));
+  end if;
+  -- "Ready for the doctor": the time and nurse are set here, not by the browser.
+  if new.ready_at is not null and old.ready_at is null then new.ready_at := now(); new.ready_by := v_name;
+  elsif new.ready_at is null then new.ready_by := null;
+  else new.ready_at := old.ready_at; new.ready_by := old.ready_by; end if;
+  if new.status = 'called' and old.status <> 'called' then new.called_at := now(); end if;
+  if new.status = 'seen' and old.status <> 'seen' then new.seen_at := now(); end if;
+  return new;
+end $$;

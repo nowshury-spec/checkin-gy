@@ -314,6 +314,8 @@ function toFhir(list, facility) {
       category: [{coding: [{system: "http://terminology.hl7.org/CodeSystem/flag-category", code: "clinical"}]}],
       code: {text: fl}, ...subj, encounter: eRef, period: {start: when}});
     if (p.notes) add({resourceType: "Observation", status: "final", category: surveyCat, code: {text: "Patient's note to the doctor"}, ...both, effectiveDateTime: when, valueString: p.notes});
+    if (r.doctor_note) add({resourceType: "Observation", status: "final", category: [{coding: [{system: "http://terminology.hl7.org/CodeSystem/observation-category", code: "exam"}]}],
+      code: {coding: [{system: LOINC, code: "11506-3", display: "Progress note"}], text: "Doctor's note"}, ...both, effectiveDateTime: r.seen_at || r.updated_at || when, valueString: r.doctor_note});
   }
   return {resourceType: "Bundle", type: "transaction", timestamp: new Date().toISOString(),
     meta: {tag: [{system: CGY, code: "checkin-gy", display: "CheckIn GY self check-in (patient-reported, not a diagnosis)"}]}, entry};
@@ -767,7 +769,7 @@ function startStaff() {
       theme: g("a_th") || "gold", seconds: Math.min(60, Math.max(5, parseInt(g("a_sec"), 10) || 12)), clinic_id: g("a_cl") || null,
       starts_on: g("a_st") || todayGY(), ends_on: g("a_en") || null}; };
   root.addEventListener("input", e => { if (tab === "ads" && e.target.closest("#adform")) { const pv = document.getElementById("adprev"); if (pv) pv.innerHTML = adCardHtml(readAdForm()); } });
-  root.addEventListener("change", e => { if (tab === "ads" && e.target.closest("#adform")) { const pv = document.getElementById("adprev"); if (pv) pv.innerHTML = adCardHtml(readAdForm()); } });
+  root.addEventListener("change", e => { if (e.target.id === "myroom") { store.set("cgy-myroom", e.target.value); render(); return; } if (tab === "ads" && e.target.closest("#adform")) { const pv = document.getElementById("adprev"); if (pv) pv.innerHTML = adCardHtml(readAdForm()); } });
   const levelOf = r => r.level, open = () => rows.find(r => r.id === openId);
   const sortQ = a => a.slice().sort((x, y) => x.level - y.level || new Date(x.created_at) - new Date(y.created_at));
 
@@ -781,70 +783,118 @@ function startStaff() {
       ${SITE ? `<p class="note" style="margin-top:22px">Private database for this hospital.</p>` : `<p class="note" style="margin-top:22px">Other screens: <a href="?kiosk=${DEMO_KIOSK}">Demo patient kiosk</a> · <a href="?display=${DEMO_CLINIC}">Demo waiting-room TV</a></p>`}</form></main>`;
   }
 
-  function slip(r) {
-    const p = r.patient || {}, v = r.vitals || {}, vf = vitFlags(v), t = triage(p, v);
-    const bad = k => vf.some(f => ({sys:/BP/, t:/Temp/, o2:/Oxygen/, hr:/Pulse/, bs:/Sugar/})[k]?.test(f));
-    const vbox = (k, l, ph) => `<div class="${bad(k) ? "bad" : ""}"><label for="v_${k}">${l}</label><input id="v_${k}" class="vin" data-k="${k}" inputmode="decimal" placeholder="${ph}" value="${esc(v[k] || "")}"></div>`;
-    const asks = [...new Set(Object.keys(p.sym || {}).flatMap(k => R[k] ? R[k].ask : []))];
-    const reasons = [...new Set([...(r.flags || []), ...vf])];
+  // ----- Shared pieces of a patient's record -----
+  const head = (r, extra = "") => { const p = r.patient || {};
     const status = r.status === "called" ? `<span class="tag called">Called · ${esc(r.room || "")}</span>` : r.status === "seen" ? `<span class="tag">Seen</span>` : r.status === "left" ? `<span class="tag">Left</span>` : "";
+    return `<div class="top"><div><b>#${esc(tk(r))}</b>${r.via === "home" ? ` <span class="tag">Checked in from home</span>` : ""}${r.offline_ref ? ` <small style="color:var(--mut)">(offline check-in · no. ${esc(r.ticket)})</small>` : ""} &nbsp;${esc(p.name || "No name")}${p.age ? ", " + esc(p.age) : ""}</div>
+      <div><span class="tag L${r.level}">${LV[r.level]}</span> ${status} <span style="color:var(--mut)">· in ${esc(clock(r.created_at))} · ${minsSince(r.created_at)} min</span>${extra}</div></div>`; };
+  const flagsHtml = r => { const reasons = [...new Set([...(r.flags || []), ...vitFlags(r.vitals || {})])];
     if (r.first_level === 1 && !(r.id in dg)) { dg[r.id] = 0; sb.rpc("emergency_downgrades", {p_checkin: r.id}).then(({data}) => { if (+data > 0) { dg[r.id] = +data; render(); } }, () => {}); }
-    const hist = (r.level_log || []).map(h => `<li>${esc(LV[h.from] || h.from)} → <b>${esc(LV[h.to] || h.to)}</b> by ${esc(h.by)} at ${esc(clock(h.at))}</li>`).join("");
-    return `<div class="slip"><div class="top"><div><b>#${esc(tk(r))}</b>${r.via === "home" ? ` <span class="tag">Checked in from home</span>` : ""}${r.offline_ref ? ` <small style="color:var(--mut)">(offline check-in · no. ${esc(r.ticket)})</small>` : ""} &nbsp;${esc(p.name || "No name")}</div>
-      <div><span class="tag L${r.level}">${LV[r.level]}</span> ${status} <span style="color:var(--mut)">· in ${esc(clock(r.created_at))} · ${minsSince(r.created_at)} min</span></div></div>
-      <div class="in"><p class="summary">${esc(summaryOf(p))}</p>
-      ${reasons.length ? `<dl><dt>Why flagged</dt><dd class="${r.level === 1 ? "flags" : ""}">${esc(reasons.join(" · "))}</dd></dl>` : ""}
-      ${dg[r.id] > 0 ? `<div class="warn">This phone or ID number was checked in as an emergency ${dg[r.id]} time${dg[r.id] === 1 ? "" : "s"} before, and a nurse lowered it. Still assess them properly: this is only a hint.</div>` : ""}
-      <p class="sec">Priority</p><div class="chips" style="margin-bottom:8px">${[1,2,3].map(l => `<button class="chip setlvl" data-l="${l}" aria-pressed="${r.level === l}">${LV[l]}</button>`).join("")}</div>
-      <p class="note" style="margin:0 0 8px">Changing priority never moves the patient's place in line. They keep their arrival time.</p>
-      ${hist ? `<ul class="hist"><li>At check-in: <b>${esc(LV[r.first_level] || LV[r.level])}</b></li>${hist}</ul>` : `<div style="margin-bottom:12px"></div>`}
-      <p class="sec">Vital signs</p>
-      <div class="vit">${vbox("sys","BP top","120")}${vbox("dia","BP bottom","80")}${vbox("hr","Pulse","72")}${vbox("t","Temp °C","37.0")}${vbox("o2","Oxygen %","98")}${vbox("bs","Sugar mmol/L","6.0")}${vbox("wt","Weight kg","70")}</div>
-      <div class="btns" style="margin:10px 0 18px"><button class="btn sm ghost" id="savev">Save vitals</button>${t.lvl < r.level ? `<span class="note">Vitals suggest ${LV[t.lvl].toLowerCase()} — saving will raise priority.</span>` : ""}</div>
-      <div class="cols"><div><p class="sec">Symptoms</p><dl>
-      ${Object.keys(p.sym || {}).map(k => `<dt>${esc(R[k] ? R[k].name : k)}</dt><dd>${esc(p.sym[k].join(", "))}${(p.side||{})[k] ? ` · <b>${esc(p.side[k])}</b>` : ""}${(p.ptype||{})[k] ? ` · ${esc(p.ptype[k].toLowerCase())}` : ""}</dd>`).join("")}
-      <dt>Started</dt><dd>${esc(p.dur)} · ${esc(p.trend)}</dd><dt>Pain</dt><dd>${esc(p.pain)}/10</dd>
-      <dt>Tried</dt><dd>${p.tried === "Yes" ? esc(p.triedWhat || "Yes") : "Nothing"}</dd>
-      ${p.notes ? `<dt>Notes</dt><dd>“${esc(p.notes)}”</dd>` : ""}</dl></div>
-      <div><p class="sec">History</p><dl><dt>Age / sex</dt><dd>${esc(p.age || "—")} · ${esc(p.sex || "—")}</dd>
+    return `${reasons.length ? `<dl><dt>Why flagged</dt><dd class="${r.level === 1 ? "flags" : ""}">${esc(reasons.join(" · "))}</dd></dl>` : ""}`; };
+  const histHtml = r => { const h = (r.level_log || []).map(x => `<li>${esc(LV[x.from] || x.from)} → <b>${esc(LV[x.to] || x.to)}</b> by ${esc(x.by)} at ${esc(clock(x.at))}</li>`).join("");
+    return h ? `<ul class="hist"><li>At check-in: <b>${esc(LV[r.first_level] || LV[r.level])}</b></li>${h}</ul>` : ""; };
+  const safetyHtml = p => `<dl><dt>Allergies</dt><dd${p.allergy && !/^(none|no|nil)$/i.test(p.allergy.trim()) ? ' class="flags"' : ""}>${esc(p.allergy || "Not stated")}</dd>
       <dt>Conditions</dt><dd>${esc((p.cond || []).join(", ") || "None reported")}</dd>${p.preg ? `<dt>Pregnant</dt><dd>${esc(p.preg)}</dd>` : ""}
-      <dt>Allergies</dt><dd${p.allergy && !/^none$/i.test(p.allergy) ? ' class="flags"' : ""}>${esc(p.allergy || "Not stated")}</dd>
-      <dt>Medicines</dt><dd>${esc(p.meds || "None stated")}</dd><dt>Smokes</dt><dd>${esc(p.smoke || "—")}</dd>
-      ${p.phone ? `<dt>Phone</dt><dd>${esc(p.phone)}</dd>` : ""}${p.eid ? `<dt>eHealth / ID</dt><dd>${esc(p.eid)}</dd>` : ""}</dl></div></div>
-      ${asks.length ? `<p class="sec">Questions to ask</p><ul class="ask">${asks.map(a => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
-      <p class="sec">Actions</p><div class="act">
-        <select id="room" aria-label="Room">${ROOMS.map(x => `<option ${r.room === x || (!r.room && x === (tab === "nurse" ? "Triage" : "Room 1")) ? "selected" : ""}>${x}</option>`).join("")}</select>
-        <button class="btn sm" id="call">${r.status === "called" ? "Call again" : "Call to room"}</button>
-        <button class="btn sm grn" id="seen">Mark seen</button>
+      <dt>Medicines</dt><dd>${esc(p.meds || "None stated")}</dd></dl>`;
+  const symHtml = p => `${Object.keys(p.sym || {}).map(k => `<dt>${esc(R[k] ? R[k].name : k)}</dt><dd>${esc(p.sym[k].join(", "))}${(p.side||{})[k] ? ` · <b>${esc(p.side[k])}</b>` : ""}${(p.ptype||{})[k] ? ` · ${esc(p.ptype[k].toLowerCase())}` : ""}</dd>`).join("")}
+      <dt>Started</dt><dd>${esc(p.dur)} · ${esc(p.trend)}</dd><dt>Pain</dt><dd>${esc(p.pain)}/10</dd>`;
+  const VLAB = {sys: "BP top", dia: "BP bottom", hr: "Pulse", t: "Temp °C", o2: "Oxygen %", bs: "Sugar mmol/L", wt: "Weight kg"};
+  const isBad = (v, k) => vitFlags(v).some(f => ({sys:/BP/, t:/Temp/, o2:/Oxygen/, hr:/Pulse/, bs:/Sugar/})[k]?.test(f));
+  const myRoom = () => store.get("cgy-myroom", "Room 1");
+
+  // ----- Nurse: triage, vital signs, then send to the doctor -----
+  function nurseSlip(r) {
+    const p = r.patient || {}, v = r.vitals || {}, t = triage(p, v);
+    const vbox = (k, ph) => `<div class="${isBad(v, k) ? "bad" : ""}"><label for="v_${k}">${VLAB[k]}</label><input id="v_${k}" class="vin" data-k="${k}" inputmode="decimal" placeholder="${ph}" value="${esc(v[k] || "")}"></div>`;
+    return `<div class="slip">${head(r)}<div class="in">
+      <p class="summary">${esc(summaryOf(p))}</p>${flagsHtml(r)}
+      ${dg[r.id] > 0 ? `<div class="warn">This phone or ID number was checked in as an emergency ${dg[r.id]} time${dg[r.id] === 1 ? "" : "s"} before, and a nurse lowered it. Still assess them properly: this is only a hint.</div>` : ""}
+      <p class="sec">1. Vital signs</p>
+      <div class="vit">${vbox("sys","120")}${vbox("dia","80")}${vbox("hr","72")}${vbox("t","37.0")}${vbox("o2","98")}${vbox("bs","6.0")}${vbox("wt","70")}</div>
+      <div class="btns" style="margin:10px 0 18px"><button class="btn sm ghost" id="savev">Save vitals</button>${t.lvl < r.level ? `<span class="note">Vitals suggest ${LV[t.lvl].toLowerCase()}. Saving will raise priority.</span>` : ""}</div>
+      <p class="sec">2. Priority</p><div class="chips" style="margin-bottom:8px">${[1,2,3].map(l => `<button class="chip setlvl" data-l="${l}" aria-pressed="${r.level === l}">${LV[l]}</button>`).join("")}</div>
+      <p class="note" style="margin:0 0 8px">Changing priority never moves the patient's place in line. They keep their arrival time.</p>${histHtml(r)}
+      <div class="cols" style="margin-top:10px"><div><p class="sec">Safety</p>${safetyHtml(p)}</div><div><p class="sec">Symptoms</p><dl>${symHtml(p)}</dl></div></div>
+      <p class="sec">3. Send to the doctor</p>
+      ${r.ready_at ? `<p>Sent to the doctor at <b>${esc(clock(r.ready_at))}</b>${r.ready_by ? " by " + esc(r.ready_by) : ""}.</p><div class="act"><button class="btn sm ghost" id="unready">Take back to triage</button></div>`
+        : `<div class="act"><button class="btn sm grn" id="ready">Triage done: send to doctor</button></div><p class="note">Saves the vital signs above and moves the patient to the doctor's list. They keep their place in line.</p>`}
+      <p class="sec">Other</p><div class="act">
+        ${r.status === "called" && r.room === "Triage" ? "" : `<button class="btn sm ghost" id="calltri">Call to triage</button>`}
         ${p.phone ? `<button class="btn sm ghost" id="wa">WhatsApp: your turn</button>` : ""}
-        ${r.status !== "waiting" ? `<button class="btn sm ghost" id="wait">Back to waiting</button>` : ""}
-        <button class="btn sm ghost" id="left">Left without being seen</button>
-        <button class="btn sm ghost" id="fhir1" title="Download this check-in in the HL7 FHIR format used by health record systems">Download for EHR (FHIR)</button></div>
+        ${r.status === "called" ? `<button class="btn sm ghost" id="wait">Back to waiting</button>` : ""}
+        <button class="btn sm ghost" id="left">Left without being seen</button></div>
       <p class="note">Patient-reported intake with automatic sorting. Not a diagnosis; clinical judgement decides.</p></div></div>`;
   }
 
-  function staffPage() {
-    const active = rows.filter(r => r.status === "waiting" || r.status === "called"), q = sortQ(active);
-    const n = l => active.filter(r => r.level === l).length, seen = rows.filter(r => r.status === "seen").length;
-    const avg = active.length ? Math.round(active.reduce((s, r) => s + minsSince(r.created_at), 0) / active.length) : 0;
-    const o = open();
-    const list = q.length ? `<table class="stack"><thead><tr><th>No.</th><th>Patient</th><th>Main problem</th><th>Priority</th><th class="r">Wait</th><th></th></tr></thead><tbody>
-      ${q.map(r => { const p = r.patient || {}, main = Object.values(p.sym || {}).flat()[0] || "—";
+  // ----- Doctor: summary first, vitals to read, notes, call to my room -----
+  function doctorSlip(r) {
+    const p = r.patient || {}, v = r.vitals || {};
+    const asks = [...new Set(Object.keys(p.sym || {}).flatMap(k => R[k] ? R[k].ask : []))];
+    const vit = Object.keys(VLAB).filter(k => v[k]);
+    const ready = r.ready_at ? ` <span style="color:var(--mut)">· triaged ${esc(clock(r.ready_at))}${r.ready_by ? " by " + esc(r.ready_by) : ""}</span>` : ` <span class="tag L2">Not triaged yet</span>`;
+    return `<div class="slip">${head(r, ready)}<div class="in">
+      <p class="summary" style="font-size:20px">${esc(summaryOf(p))}</p>${flagsHtml(r)}
+      <p class="sec">Vital signs</p>
+      ${vit.length ? `<div class="vit">${vit.map(k => `<div class="${isBad(v, k) ? "bad" : ""}"><label>${VLAB[k]}</label><div style="font-size:24px;font-weight:700">${esc(v[k])}</div></div>`).join("")}</div>`
+        : `<p class="note" style="margin-top:0">No vital signs taken yet.</p>`}
+      <div class="cols" style="margin-top:14px"><div><p class="sec">Symptoms</p><dl>${symHtml(p)}
+        <dt>Tried</dt><dd>${p.tried === "Yes" ? esc(p.triedWhat || "Yes") : "Nothing"}</dd>${p.notes ? `<dt>Patient's note</dt><dd>“${esc(p.notes)}”</dd>` : ""}</dl></div>
+      <div><p class="sec">History</p>${safetyHtml(p)}<dl><dt>Sex</dt><dd>${esc(p.sex || "—")}</dd><dt>Smokes</dt><dd>${esc(p.smoke || "—")}</dd>
+        ${p.phone ? `<dt>Phone</dt><dd>${esc(p.phone)}</dd>` : ""}${p.eid ? `<dt>eHealth / ID</dt><dd>${esc(p.eid)}</dd>` : ""}</dl></div></div>
+      ${asks.length ? `<p class="sec">Questions to ask</p><ul class="ask">${asks.map(a => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+      <p class="sec">Priority</p><p style="margin:0 0 6px"><span class="tag L${r.level}">${LV[r.level]}</span></p>${histHtml(r)}
+      <p class="sec">Doctor's note</p><textarea id="dnote" rows="4" maxlength="4000" placeholder="Findings, plan, prescriptions, referrals…">${esc(r.doctor_note || "")}</textarea>
+      <div class="btns" style="margin:8px 0 16px"><button class="btn sm ghost" id="savenote">Save note</button></div>
+      <p class="sec">Actions</p><div class="act">
+        <select id="room" aria-label="Room">${ROOMS.filter(x => x !== "Triage").map(x => `<option ${(r.status === "called" && r.room !== "Triage" ? r.room : myRoom()) === x ? "selected" : ""}>${x}</option>`).join("")}</select>
+        <button class="btn sm" id="call">${r.status === "called" && r.room !== "Triage" ? "Call again" : "Call to room"}</button>
+        <button class="btn sm grn" id="seen">Mark seen</button>
+        ${p.phone ? `<button class="btn sm ghost" id="wa">WhatsApp: your turn</button>` : ""}
+        ${r.status === "called" ? `<button class="btn sm ghost" id="wait">Back to waiting</button>` : ""}
+        <button class="btn sm ghost" id="left">Left without being seen</button>
+        <button class="btn sm ghost" id="fhir1" title="Download this visit in the HL7 FHIR format used by health record systems">Download for EHR (FHIR)</button></div>
+      <p class="note">Patient-reported intake with automatic sorting. Not a diagnosis; clinical judgement decides.</p></div></div>`;
+  }
+  const slip = r => tab === "doctor" ? doctorSlip(r) : nurseSlip(r);
+
+  const table = (list, empty) => list.length ? `<table class="stack"><thead><tr><th>No.</th><th>Patient</th><th>Main problem</th><th>Priority</th><th class="r">Wait</th><th></th></tr></thead><tbody>
+      ${list.map(r => { const p = r.patient || {}, main = Object.values(p.sym || {}).flat()[0] || "—";
         return `<tr class="${r.id === openId ? "open" : ""}"><td><b>${esc(tk(r))}</b></td><td>${esc(p.name || "No name")}${p.age ? ", " + esc(p.age) : ""}</td><td>${esc(main)}</td>
         <td><span class="tag L${r.level}">${LV[r.level]}</span>${r.status === "called" ? ` <span class="tag called">${esc(r.room || "Called")}</span>` : ""}</td><td class="r">${minsSince(r.created_at)} min</td><td><button class="op" data-id="${esc(r.id)}">Open</button></td></tr>`; }).join("")}
-      </tbody></table>` : `<p class="empty">No one is waiting right now. New check-ins appear here automatically.</p>`;
+      </tbody></table>` : `<p class="empty">${empty}</p>`;
+  const lists = () => { const active = rows.filter(r => r.status === "waiting" || r.status === "called");
+    return {active, triage: sortQ(active.filter(r => !r.ready_at)), ready: sortQ(active.filter(r => r.ready_at))}; };
+  // Next patient to call: waiting (not already called), most urgent first, then longest wait.
+  const nextUp = list => list.find(r => r.status === "waiting");
+
+  function staffPage() {
+    const {active, triage: tq, ready: rq} = lists(), seen = rows.filter(r => r.status === "seen").length;
+    const avg = l => l.length ? Math.round(l.reduce((s, r) => s + minsSince(r.created_at), 0) / l.length) : 0;
+    const o = open(), doc = tab === "doctor";
+    const emNot = tq.filter(r => r.level === 1);
+    const stats = doc
+      ? `<div><b>${rq.length}</b><span>ready for you</span></div><div><b style="color:var(--red)">${active.filter(r => r.level === 1).length}</b><span>emergency</span></div><div><b>${tq.length}</b><span>with the nurse</span></div><div><b>${avg(rq)} min</b><span>average wait</span></div><div><b>${seen}</b><span>seen today</span></div>`
+      : `<div><b>${tq.length}</b><span>need triage</span></div><div><b style="color:var(--red)">${tq.filter(r => r.level === 1).length}</b><span>emergency</span></div><div><b style="color:var(--amb)">${tq.filter(r => r.level === 2).length}</b><span>urgent</span></div><div><b>${avg(tq)} min</b><span>average wait</span></div><div><b>${rq.length}</b><span>sent to doctor</span></div>`;
+    const tools = doc
+      ? `<div class="act" style="margin:0 0 12px;align-items:center"><label for="myroom" style="margin:0">My room</label><select id="myroom">${ROOMS.filter(x => x !== "Triage").map(x => `<option ${myRoom() === x ? "selected" : ""}>${x}</option>`).join("")}</select>
+          <button class="btn sm" id="callnext" ${nextUp(rq) ? "" : "disabled"}>Call next patient</button><button class="btn sm ghost" id="scanbtn">Scan patient's code</button></div>
+         <form class="lookup" id="lk"><input id="no" autocapitalize="characters" placeholder="Ticket no. or code" aria-label="Ticket number"><button class="btn">Open</button></form>`
+      : `<div class="act" style="margin:0 0 12px"><button class="btn sm" id="callnext" ${nextUp(tq) ? "" : "disabled"}>Call next to triage</button><button class="btn sm ghost" id="scanbtn">Scan patient's code</button></div>`;
+    const left = doc
+      ? `${emNot.length ? `<h2 style="color:var(--red)">Emergency, not triaged yet</h2>${table(emNot, "")}` : ""}
+         <h2>Ready for you</h2>${table(rq, "No one is ready yet. Patients appear here when the nurse finishes triage.")}
+         ${tq.length - emNot.length > 0 ? `<p class="note">${tq.length - emNot.length} more ${tq.length - emNot.length === 1 ? "patient is" : "patients are"} still with the nurse.</p>` : ""}`
+      : `<h2>Needs triage</h2>${table(tq, "No one is waiting for triage. New check-ins appear here automatically.")}
+         ${rq.length ? `<h2 style="margin-top:24px">Sent to the doctor</h2>${table(rq, "")}` : ""}`;
     return `${navHtml()}
       <main class="wide">
-      <div class="stats"><div><b>${active.length}</b><span>waiting now</span></div><div><b style="color:var(--red)">${n(1)}</b><span>emergency</span></div><div><b style="color:var(--amb)">${n(2)}</b><span>urgent</span></div><div><b>${avg} min</b><span>average wait</span></div><div><b>${seen}</b><span>seen today</span></div></div>
+      <div class="stats">${stats}</div>
       ${msg ? `<div class="err">${esc(msg)}</div>` : ""}${scanOk ? `<div class="warn" role="status">${esc(scanOk)}</div>` : ""}
       ${scan ? `<div class="panel" style="text-align:center"><h3>Point the camera at the patient's QR code</h3><video id="scanv" playsinline muted style="width:100%;max-width:480px;border-radius:14px;background:#000"></video>
         <div class="btns" style="justify-content:center"><button class="btn ghost" id="scanx">Cancel</button></div></div>` : ""}
-      <div class="split"><div>
-        <p style="margin:0 0 12px"><button class="btn sm" id="scanbtn">Scan patient's code</button></p>
-        ${tab === "doctor" ? `<form class="lookup" id="lk"><input id="no" autocapitalize="characters" placeholder="Ticket no. or code" aria-label="Ticket number"><button class="btn">Open</button></form>` : ""}
-        <h2>${tab === "nurse" ? "Triage queue" : "Patients waiting"}</h2>${list}
-        ${rows.length ? `<p style="margin-top:14px"><button class="btn sm ghost" id="fhirall">Download all of today's check-ins for EHR (FHIR)</button></p>` : ""}</div>
-        <div>${o ? slip(o) : `<div class="panel"><h3>${tab === "nurse" ? "Pick a patient to triage" : "Type a ticket number or pick a patient"}</h3><p class="note">Emergencies are listed first. A red banner on the kiosk sends those patients straight to the nurse's desk.</p></div>`}</div></div>
+      <div class="split"><div>${tools}${left}
+        ${doc && rows.length ? `<p style="margin-top:14px"><button class="btn sm ghost" id="fhirall">Download all of today's check-ins for EHR (FHIR)</button></p>` : ""}</div>
+        <div>${o ? slip(o) : `<div class="panel"><h3>${doc ? "Pick a patient, or tap Call next patient" : "Pick a patient to triage, or tap Call next to triage"}</h3><p class="note">${doc ? "Patients the nurse has triaged are listed most urgent first, then by arrival time. Emergencies the nurse hasn't reached yet are shown in red at the top." : "Take vital signs, check the priority, then send each patient to the doctor. Emergencies are listed first."}</p></div>`}</div></div>
       </main>`;
   }
   const render = () => { root.innerHTML = !me ? loginPage() : tab === "ads" ? adsPage() : tab === "admin" ? adminPage() : staffPage(); };
@@ -870,8 +920,8 @@ function startStaff() {
     if (!channel) channel = sb.channel("checkins-live").on("postgres_changes", {event: "*", schema: "public", table: "checkins"}, () => load())
       .subscribe(s => { live = s === "SUBSCRIBED"; if (tab !== "ads" && tab !== "admin") render(); });
   }
-  async function update(patch) {
-    const r = open(); if (!r) return;
+  async function update(patch, row) {
+    const r = row || open(); if (!r) return;
     const { error } = await sb.from("checkins").update(patch).eq("id", r.id);
     if (error) { msg = "Couldn't save that change. Try again."; render(); return; }
     await load();
@@ -974,15 +1024,22 @@ function startStaff() {
     else if (t.classList.contains("op")) { openId = t.dataset.id; render(); if (innerWidth < 900) document.querySelector(".slip")?.scrollIntoView({block: "start"}); }
     else if (t.id === "scanbtn") { msg = ""; scanOk = ""; openScanner(); }
     else if (t.id === "scanx") closeScanner();
+    else if (t.id === "callnext") { const {triage: tq, ready: rq} = lists(), nx = nextUp(tab === "doctor" ? rq : tq); if (!nx) return;
+      openId = nx.id; await update({status: "called", room: tab === "doctor" ? myRoom() : "Triage"}, nx); return; }
     else if (t.id === "fhirall") downloadJson(toFhir(rows, clinic && clinic.name), "checkin-gy-" + todayGY() + ".fhir.json");
     else if (!r) return;
     else if (t.id === "fhir1") downloadJson(toFhir([r], clinic && clinic.name), "checkin-gy-" + r.day + "-" + tk(r) + ".fhir.json");
     else if (t.classList.contains("setlvl")) update({level: +t.dataset.l});
-    else if (t.id === "savev") {
+    else if (t.id === "savev" || t.id === "ready") {
       const v = {}; document.querySelectorAll(".vin").forEach(i => { const x = i.value.trim().slice(0, 8); if (x) v[i.dataset.k] = x; });
       const tr = triage(r.patient || {}, v), flags = [...new Set([...(r.flags || []), ...vitFlags(v)])];
-      update({vitals: v, level: Math.min(r.level, tr.lvl), flags});
+      const patch = {vitals: v, level: Math.min(r.level, tr.lvl), flags};
+      if (t.id === "ready") { patch.ready_at = new Date().toISOString(); if (r.status === "called" && r.room === "Triage") { patch.status = "waiting"; patch.room = null; } }
+      await update(patch); if (t.id === "ready") { openId = null; render(); }
     }
+    else if (t.id === "unready") update({ready_at: null});
+    else if (t.id === "calltri") update({status: "called", room: "Triage"});
+    else if (t.id === "savenote") { const n = (document.getElementById("dnote") || {}).value || ""; await update({doctor_note: n.trim().slice(0, 4000) || null}); scanOk = ""; }
     else if (t.id === "call") update({status: "called", room: document.getElementById("room").value});
     else if (t.id === "seen") { await update({status: "seen"}); openId = null; render(); }
     else if (t.id === "wait") update({status: "waiting", room: null});
@@ -1016,6 +1073,7 @@ function demoClient() {
       update(patch) { return {eq(k, v) { const st = get(), r = st.rows.find(x => x[k] === v);
         if (r) { if (patch.status === "called" && r.status !== "called") r.called_at = new Date().toISOString();
           if (patch.status === "seen" && r.status !== "seen") r.seen_at = new Date().toISOString();
+          if ("ready_at" in patch) { if (patch.ready_at && !r.ready_at) { patch.ready_at = new Date().toISOString(); patch.ready_by = "Nurse Demo"; } else if (!patch.ready_at) patch.ready_by = null; else delete patch.ready_at; }
           if (patch.level != null && patch.level !== r.level) r.level_log = [...(r.level_log || []), {from: r.level, to: patch.level, at: new Date().toISOString(), by: "Dr. Demo"}];
           Object.assign(r, patch); put(st); }
         return ok(null); }}; },

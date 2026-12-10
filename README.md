@@ -78,3 +78,18 @@ Patients who checked in at home can also show their **own** QR code, and the nur
 - The code is in the part of the link after `#`, which browsers never send to the website's server, so the patient's answers stay on their phone and in their own WhatsApp until the nurse scans them.
 - Scanning needs a browser with QR support (Chrome on Android tablets such as the Samsung Galaxy Tab). On other devices the patient can scan the clinic's code instead.
 - Sending the message automatically (without the patient tapping send) would need Meta's paid WhatsApp Business API and a server, so it isn't used.
+
+## Nurse and doctor screens
+
+The two tabs now do different jobs.
+
+**Nurse triage**
+- **Needs triage:** new arrivals, most urgent first, then by arrival time. **Call next to triage** calls the next one to the Triage room.
+- The patient's record puts the nurse's work first: **1. Vital signs** (dangerous readings raise priority), **2. Priority** with its history, allergies and conditions, then **3. Triage done: send to doctor**, which saves the vitals and moves the patient to the doctor's list. They keep their place in line.
+- **Sent to the doctor:** patients already triaged; **Take back to triage** if needed.
+
+**Doctor**
+- **Ready for you:** only patients the nurse has finished triaging. Emergencies the nurse hasn't reached yet are shown in red at the top.
+- **My room** is remembered on each device; **Call next patient** calls the next ready patient to that room.
+- The record leads with the summary, then vital signs (read-only), symptoms, history, questions to ask, and a **Doctor's note** (included in the FHIR export).
+- Doctors can't change triage priority; they see it and its history.
