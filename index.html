@@ -631,12 +631,13 @@ function startStaff() {
     msg = "That code couldn't be read. Ask the patient to open it again."; render(); }
   let scanOk = "";
   let me = null, clinic = null, rows = [], tab = "nurse", openId = null, live = true, msg = "", loginErr = "", busy = false, channel = null;
+  const isDoc = () => !!me && me.role === "doctor"; // only doctor accounts see the Doctor screen, notes and downloads
   let isAdmin = false, isStaff = false, adsList = [], playsToday = {}, plays30 = {}, clinicsAll = [], delArm = null, adMsg = "", adSaving = false;
   const THEMES = [["gold","Gold"],["white","White"],["green","Green"],["blue","Blue"],["red","Red"],["dark","Black"]];
   const dayOffset = n => { const d = new Date(todayGY() + "T12:00:00"); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
   const adCardHtml = a => `<div class="ad t-${esc(a.theme || "gold")}"><span class="lbl">Advertisement · ${esc(a.advertiser || "Advertiser")}</span><h3>${esc(a.headline || "Your headline here")}</h3>${a.body ? `<p>${esc(a.body)}</p>` : ""}${a.contact ? `<span class="ct">${esc(a.contact)}</span>` : ""}</div>`;
   const navHtml = () => `<header><div class="brand"><i></i>CheckIn GY <small>${esc(tab === "ads" ? "Ads manager" : tab === "admin" ? "Admin" : clinic ? clinic.name : "")}</small></div>
-      <nav>${isStaff ? `<button class="pill" id="tn" aria-pressed="${tab==="nurse"}">Nurse triage</button><button class="pill" id="td" aria-pressed="${tab==="doctor"}">Doctor</button>` : ""}
+      <nav>${isStaff && isDoc() ? `<button class="pill" id="tn" aria-pressed="${tab==="nurse"}">Reception</button><button class="pill" id="td" aria-pressed="${tab==="doctor"}">Doctor</button>` : isStaff ? `<span class="pill" aria-current="page">Reception</span>` : ""}
       ${isAdmin ? `<button class="pill" id="tad" aria-pressed="${tab==="admin"}">Admin</button><button class="pill" id="ta" aria-pressed="${tab==="ads"}">TV ads</button>` : ""}
       ${isStaff && tab !== "ads" && tab !== "admin" ? `<span class="live${live ? "" : " off"}">${live ? "Live" : "Offline"}</span>` : ""}
       <span style="color:var(--mut);font-size:15px">${esc(me.full_name)}</span><button class="pill" id="out">Sign out</button></nav></header>`;
@@ -754,12 +755,12 @@ function startStaff() {
         <form class="fkiosk" data-clinic="${esc(c.id)}" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><input name="label" maxlength="60" required placeholder="Kiosk name, e.g. Front desk" style="flex:1 1 220px">
           <button class="btn sm ghost" ${admBusy ? "disabled" : ""}>Add kiosk</button></form>
         <p class="sec" style="margin-top:18px">Staff</p>
-        ${st.length ? `<table class="stack"><thead><tr><th>Name</th><th>Role</th><th>Email</th><th></th></tr></thead><tbody>${st.map(x => `<tr><td>${esc(x.full_name)}</td><td>${esc(x.role === "doctor" ? "Doctor" : x.role === "nurse" ? "Nurse" : x.role)}</td><td style="overflow-wrap:anywhere">${esc(x.email || "")}</td>
+        ${st.length ? `<table class="stack"><thead><tr><th>Name</th><th>Role</th><th>Email</th><th></th></tr></thead><tbody>${st.map(x => `<tr><td>${esc(x.full_name)}</td><td>${esc(x.role === "doctor" ? "Doctor" : x.role === "nurse" ? "Reception / nurse" : x.role)}</td><td style="overflow-wrap:anywhere">${esc(x.email || "")}</td>
           <td><div class="act"><button class="sreset" data-id="${esc(x.user_id)}">${armed === "r" + x.user_id ? "Tap again to reset" : "New password"}</button>
           <button class="sremove" data-id="${esc(x.user_id)}" ${armed === "d" + x.user_id ? 'style="background:var(--red);color:#fff;border-color:var(--red)"' : ""}>${armed === "d" + x.user_id ? "Tap again to remove" : "Remove"}</button></div></td></tr>`).join("")}</tbody></table>` : `<p class="empty" style="padding:4px 0">No staff yet.</p>`}
         <form class="fstaff" data-clinic="${esc(c.id)}" style="margin-top:12px"><div class="row" style="margin-bottom:10px"><div><label>Name</label><input name="full_name" maxlength="80" required></div>
           <div><label>Email</label><input name="email" type="email" required autocomplete="off"></div>
-          <div><label>Role</label><select name="role"><option value="nurse">Nurse</option><option value="doctor">Doctor</option></select></div></div>
+          <div><label>Role</label><select name="role"><option value="nurse">Reception / nurse</option><option value="doctor">Doctor</option></select></div></div>
           <button class="btn sm" ${admBusy ? "disabled" : ""}>${admBusy ? "Working…" : "Add staff login"}</button><p class="note">A strong password is made for them automatically and shown once.</p></form></div>`; }).join("")}
       </main>`;
   }
@@ -855,7 +856,7 @@ function startStaff() {
         <button class="btn sm ghost" id="fhir1" title="Download this visit in the HL7 FHIR format used by health record systems">Download for EHR (FHIR)</button></div>
       <p class="note">Patient-reported intake with automatic sorting. Not a diagnosis; clinical judgement decides.</p></div></div>`;
   }
-  const slip = r => tab === "doctor" ? doctorSlip(r) : nurseSlip(r);
+  const slip = r => tab === "doctor" && isDoc() ? doctorSlip(r) : nurseSlip(r);
 
   const table = (list, empty) => list.length ? `<table class="stack"><thead><tr><th>No.</th><th>Patient</th><th>Main problem</th><th>Priority</th><th class="r">Wait</th><th></th></tr></thead><tbody>
       ${list.map(r => { const p = r.patient || {}, main = Object.values(p.sym || {}).flat()[0] || "—";
@@ -870,6 +871,7 @@ function startStaff() {
   function staffPage() {
     const {active, triage: tq, ready: rq} = lists(), seen = rows.filter(r => r.status === "seen").length;
     const avg = l => l.length ? Math.round(l.reduce((s, r) => s + minsSince(r.created_at), 0) / l.length) : 0;
+    if (tab === "doctor" && !isDoc()) tab = "nurse";
     const o = open(), doc = tab === "doctor";
     const emNot = tq.filter(r => r.level === 1);
     const stats = doc
@@ -879,7 +881,7 @@ function startStaff() {
       ? `<div class="act" style="margin:0 0 12px;align-items:center"><label for="myroom" style="margin:0">My room</label><select id="myroom">${ROOMS.filter(x => x !== "Triage").map(x => `<option ${myRoom() === x ? "selected" : ""}>${x}</option>`).join("")}</select>
           <button class="btn sm" id="callnext" ${nextUp(rq) ? "" : "disabled"}>Call next patient</button><button class="btn sm ghost" id="scanbtn">Scan patient's code</button></div>
          <form class="lookup" id="lk"><input id="no" autocapitalize="characters" placeholder="Ticket no. or code" aria-label="Ticket number"><button class="btn">Open</button></form>`
-      : `<div class="act" style="margin:0 0 12px"><button class="btn sm" id="callnext" ${nextUp(tq) ? "" : "disabled"}>Call next to triage</button><button class="btn sm ghost" id="scanbtn">Scan patient's code</button></div>`;
+      : `<div class="act" style="margin:0 0 12px"><button class="btn sm" id="callnext" ${nextUp(tq) ? "" : "disabled"}>Call next patient</button><button class="btn sm ghost" id="scanbtn">Scan patient's code</button></div>`;
     const left = doc
       ? `${emNot.length ? `<h2 style="color:var(--red)">Emergency, not triaged yet</h2>${table(emNot, "")}` : ""}
          <h2>Ready for you</h2>${table(rq, "No one is ready yet. Patients appear here when the nurse finishes triage.")}
@@ -894,7 +896,7 @@ function startStaff() {
         <div class="btns" style="justify-content:center"><button class="btn ghost" id="scanx">Cancel</button></div></div>` : ""}
       <div class="split"><div>${tools}${left}
         ${doc && rows.length ? `<p style="margin-top:14px"><button class="btn sm ghost" id="fhirall">Download all of today's check-ins for EHR (FHIR)</button></p>` : ""}</div>
-        <div>${o ? slip(o) : `<div class="panel"><h3>${doc ? "Pick a patient, or tap Call next patient" : "Pick a patient to triage, or tap Call next to triage"}</h3><p class="note">${doc ? "Patients the nurse has triaged are listed most urgent first, then by arrival time. Emergencies the nurse hasn't reached yet are shown in red at the top." : "Take vital signs, check the priority, then send each patient to the doctor. Emergencies are listed first."}</p></div>`}</div></div>
+        <div>${o ? slip(o) : `<div class="panel"><h3>${doc ? "Pick a patient, or tap Call next patient" : "Pick a patient, or tap Call next patient"}</h3><p class="note">${doc ? "Patients the nurse has triaged are listed most urgent first, then by arrival time. Emergencies the nurse hasn't reached yet are shown in red at the top." : "Take vital signs, check the priority, then send each patient to the doctor. Emergencies are listed first."}</p></div>`}</div></div>
       </main>`;
   }
   const render = () => { root.innerHTML = !me ? loginPage() : tab === "ads" ? adsPage() : tab === "admin" ? adminPage() : staffPage(); };
@@ -989,7 +991,7 @@ function startStaff() {
     const t = e.target.closest("button"); if (!t || !me) return;
     const r = open();
     if (t.id === "tn") { tab = "nurse"; render(); }
-    else if (t.id === "td") { tab = "doctor"; render(); }
+    else if (t.id === "td") { if (isDoc()) tab = "doctor"; render(); }
     else if (t.id === "ta") { tab = "ads"; delArm = null; render(); loadAds(); }
     else if (t.id === "tad") { tab = "admin"; armed = null; render(); loadAdmin(); }
     else if (t.id === "okclose") { admOk = null; copied = ""; render(); }
@@ -1026,9 +1028,9 @@ function startStaff() {
     else if (t.id === "scanx") closeScanner();
     else if (t.id === "callnext") { const {triage: tq, ready: rq} = lists(), nx = nextUp(tab === "doctor" ? rq : tq); if (!nx) return;
       openId = nx.id; await update({status: "called", room: tab === "doctor" ? myRoom() : "Triage"}, nx); return; }
-    else if (t.id === "fhirall") downloadJson(toFhir(rows, clinic && clinic.name), "checkin-gy-" + todayGY() + ".fhir.json");
+    else if (t.id === "fhirall") isDoc() && downloadJson(toFhir(rows, clinic && clinic.name), "checkin-gy-" + todayGY() + ".fhir.json");
     else if (!r) return;
-    else if (t.id === "fhir1") downloadJson(toFhir([r], clinic && clinic.name), "checkin-gy-" + r.day + "-" + tk(r) + ".fhir.json");
+    else if (t.id === "fhir1") isDoc() && downloadJson(toFhir([r], clinic && clinic.name), "checkin-gy-" + r.day + "-" + tk(r) + ".fhir.json");
     else if (t.classList.contains("setlvl")) update({level: +t.dataset.l});
     else if (t.id === "savev" || t.id === "ready") {
       const v = {}; document.querySelectorAll(".vin").forEach(i => { const x = i.value.trim().slice(0, 8); if (x) v[i.dataset.k] = x; });
@@ -1039,7 +1041,7 @@ function startStaff() {
     }
     else if (t.id === "unready") update({ready_at: null});
     else if (t.id === "calltri") update({status: "called", room: "Triage"});
-    else if (t.id === "savenote") { const n = (document.getElementById("dnote") || {}).value || ""; await update({doctor_note: n.trim().slice(0, 4000) || null}); scanOk = ""; }
+    else if (t.id === "savenote") { if (!isDoc()) return; const n = (document.getElementById("dnote") || {}).value || ""; await update({doctor_note: n.trim().slice(0, 4000) || null}); scanOk = ""; }
     else if (t.id === "call") update({status: "called", room: document.getElementById("room").value});
     else if (t.id === "seen") { await update({status: "seen"}); openId = null; render(); }
     else if (t.id === "wait") update({status: "waiting", room: null});
@@ -1069,7 +1071,7 @@ function demoClient() {
     const f = [], b = {
       select() { return b; }, order() { return b; }, gte() { return b; },
       eq(k, v) { f.push([k, v]); return b; },
-      maybeSingle() { return ok(table === "staff" ? {full_name: "Dr. Demo", role: "doctor", clinic_id: CLINIC.id} : table === "clinics" ? {name: CLINIC.name} : null); },
+      maybeSingle() { return ok(table === "staff" ? (Q.get("as") === "reception" ? {full_name: "Reception Demo", role: "nurse", clinic_id: CLINIC.id} : {full_name: "Dr. Demo", role: "doctor", clinic_id: CLINIC.id}) : table === "clinics" ? {name: CLINIC.name} : null); },
       update(patch) { return {eq(k, v) { const st = get(), r = st.rows.find(x => x[k] === v);
         if (r) { if (patch.status === "called" && r.status !== "called") r.called_at = new Date().toISOString();
           if (patch.status === "seen" && r.status !== "seen") r.seen_at = new Date().toISOString();
@@ -1120,7 +1122,8 @@ function startDemoHome() {
     <h1>See how CheckIn GY works</h1><p class="sub">No sign-in needed. Try each screen with sample patients. For the full experience, open the patient kiosk and the doctor screen in two separate tabs.</p>
     <div class="demohome">
       <a href="?demo=kiosk"><b>1. Patient kiosk</b><span>Check in as a pretend patient: tap where it hurts, answer a few questions and get a ticket number.</span></a>
-      <a href="?demo=staff"><b>2. Doctor &amp; nurse screen</b><span>See the live queue sorted by urgency, record vital signs, and open a patient's summary before they walk in.</span></a>
+      <a href="?demo=staff&amp;as=reception"><b>2a. Reception screen</b><span>What reception staff see: the queue, vital signs and priority, then send each patient to the doctor. No doctor's notes or downloads.</span></a>
+      <a href="?demo=staff"><b>2b. Doctor screen</b><span>Patients ready to be seen, the summary before they walk in, doctor's notes and health-record downloads.</span></a>
       <a href="?demo=tv"><b>3. Waiting-room TV</b><span>Ticket numbers called out loud, with short health messages between calls.</span></a>
       <a href="?demo=home"><b>4. Check in from home</b><span>Fill in the form on your phone before you leave home. It's sent only when you scan the QR code at the clinic.</span></a>
     </div>

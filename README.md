@@ -83,7 +83,7 @@ Patients who checked in at home can also show their **own** QR code, and the nur
 
 The two tabs now do different jobs.
 
-**Nurse triage**
+**Reception** (accounts with the *Reception / nurse* role see only this screen)
 - **Needs triage:** new arrivals, most urgent first, then by arrival time. **Call next to triage** calls the next one to the Triage room.
 - The patient's record puts the nurse's work first: **1. Vital signs** (dangerous readings raise priority), **2. Priority** with its history, allergies and conditions, then **3. Triage done: send to doctor**, which saves the vitals and moves the patient to the doctor's list. They keep their place in line.
 - **Sent to the doctor:** patients already triaged; **Take back to triage** if needed.
@@ -93,3 +93,14 @@ The two tabs now do different jobs.
 - **My room** is remembered on each device; **Call next patient** calls the next ready patient to that room.
 - The record leads with the summary, then vital signs (read-only), symptoms, history, questions to ask, and a **Doctor's note** (included in the FHIR export).
 - Doctors can't change triage priority; they see it and its history.
+
+## Who can do what
+
+| | Reception / nurse account | Doctor account |
+| --- | --- | --- |
+| Reception screen (queue, vital signs, priority, send to doctor) | Yes | Yes |
+| Doctor screen | No | Yes |
+| Write doctor's notes | No (also blocked in the database) | Yes |
+| Download records for the EHR (FHIR) | No | Yes |
+
+Reception staff still see the patient details they need for triage on screen, so this controls the app's tools, not what someone could copy by hand from the screen.

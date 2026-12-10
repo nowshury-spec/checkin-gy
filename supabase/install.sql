@@ -491,3 +491,19 @@ begin
   if new.status = 'seen' and old.status <> 'seen' then new.seen_at := now(); end if;
   return new;
 end $$;
+
+------------------------------------------------------------------
+-- 10. Only doctors write doctors notes
+------------------------------------------------------------------
+-- Reception (nurse) accounts can't write doctors' notes; only doctor accounts can.
+create or replace function public.guard_doctor_note() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.doctor_note is distinct from old.doctor_note
+     and coalesce((select role from public.staff where user_id = auth.uid()), '') <> 'doctor' then
+    new.doctor_note := old.doctor_note;
+  end if;
+  return new;
+end $$;
+drop trigger if exists checkins_doctor_note on public.checkins;
+create trigger checkins_doctor_note before update on public.checkins for each row execute function public.guard_doctor_note();
+revoke execute on function public.guard_doctor_note() from public, anon, authenticated;
