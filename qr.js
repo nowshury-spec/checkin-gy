@@ -1260,8 +1260,8 @@ module.exports = QRCode;
 return module.exports; })();
 var QRCode = M['index']; var L = M['QRErrorCorrectLevel'];
 // Returns an SVG of the text as a QR code (medium error correction), sized to fit its box.
-window.qrSvg = function (text) {
-  for (var t = 1; t <= 15; t++) { try { var q = new QRCode(t, L.M); q.addData(text); q.make(); break; } catch (e) { q = null; } }
+window.qrSvg = function (text, low) { // low = lower error correction, fits more data (for codes shown on a phone screen)
+  for (var t = 1; t <= 40; t++) { try { var q = new QRCode(t, low ? L.L : L.M); q.addData(text); q.make(); break; } catch (e) { q = null; } }
   if (!q) return "";
   var n = q.getModuleCount(), d = "";
   for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) if (q.isDark(r, c)) d += "M" + (c + 4) + " " + (r + 4) + "h1v1h-1z";

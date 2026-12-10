@@ -421,3 +421,44 @@ returns jsonb language sql stable security definer set search_path = '' as $$
 $$;
 revoke execute on function public.display_board(text, text) from public;
 grant execute on function public.display_board(text, text) to anon, authenticated;
+
+------------------------------------------------------------------
+-- 8. Patient QR code scanned by the nurse
+------------------------------------------------------------------
+-- Patient's own QR code: a nurse scans the code on the patient's phone to check them in (the nurse being
+-- there proves the patient has arrived), and the patient's phone can see when that has happened.
+create or replace function public.staff_scan_check_in(p_patient jsonb, p_level int, p_flags text[], p_home_id uuid)
+returns table(ticket int, level int, ahead int)
+language plpgsql security definer set search_path = '' as $$
+declare v_clinic uuid := public.my_clinic(); v_day date := (now() at time zone 'America/Guyana')::date; v_ticket int; v_level int; v_id uuid; v_old record;
+begin
+  if v_clinic is null then raise exception 'Only clinic staff can scan patients in'; end if;
+  if p_home_id is null then raise exception 'Missing check-in id'; end if;
+  if p_patient is null or jsonb_typeof(p_patient) <> 'object' or length(p_patient::text) > 20000 then raise exception 'Invalid check-in data'; end if;
+  select c.id, c.ticket, c.level, c.day into v_old from public.checkins c where c.offline_id = p_home_id and c.clinic_id = v_clinic;
+  if v_old.id is not null then
+    return query select v_old.ticket, v_old.level,
+      (select count(*)::int from public.checkins c where c.clinic_id = v_clinic and c.day = v_old.day and c.status = 'waiting' and c.level <= v_old.level and c.id <> v_old.id);
+    return;
+  end if;
+  v_level := greatest(1, least(3, coalesce(p_level, 3)));
+  perform pg_advisory_xact_lock(hashtext(v_clinic::text || v_day::text));
+  select coalesce(max(c.ticket), 100) + 1 into v_ticket from public.checkins c where c.clinic_id = v_clinic and c.day = v_day;
+  insert into public.checkins(clinic_id, kiosk_id, day, ticket, level, flags, patient, offline_id, via)
+  values (v_clinic, null, v_day, v_ticket, v_level, coalesce(p_flags[1:30], '{}'), p_patient, p_home_id, 'home')
+  returning id into v_id;
+  return query select v_ticket, v_level,
+    (select count(*)::int from public.checkins c where c.clinic_id = v_clinic and c.day = v_day and c.status = 'waiting' and c.level <= v_level and c.id <> v_id);
+end $$;
+revoke execute on function public.staff_scan_check_in(jsonb, int, text[], uuid) from public, anon;
+grant execute on function public.staff_scan_check_in(jsonb, int, text[], uuid) to authenticated;
+
+-- The patient's phone asks "have I been checked in yet?" using its own random check-in id. Returns only the ticket number.
+create or replace function public.home_status(p_home_id uuid) returns table(ticket int, level int, ahead int)
+language sql stable security definer set search_path = '' as $$
+  select c.ticket, c.level,
+    (select count(*)::int from public.checkins o where o.clinic_id = c.clinic_id and o.day = c.day and o.status = 'waiting' and o.level <= c.level and o.id <> c.id)
+  from public.checkins c where c.offline_id = p_home_id and c.day = (now() at time zone 'America/Guyana')::date
+$$;
+revoke execute on function public.home_status(uuid) from public;
+grant execute on function public.home_status(uuid) to anon, authenticated;

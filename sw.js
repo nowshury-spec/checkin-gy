@@ -1,7 +1,7 @@
 // CheckIn GY offline support.
 // Keeps a copy of the app on the device so kiosks and screens still open when the internet is down.
 // Patient data is never cached here: database calls always go straight to the network.
-const CACHE = "checkin-gy-v2";
+const CACHE = "checkin-gy-v3";
 const SHELL = ["./", "./index.html", "./qr.js", "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"];
 
 self.addEventListener("install", e => {

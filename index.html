@@ -175,7 +175,20 @@ const store = { get(k, d) { try { const v = localStorage.getItem(k); return v ? 
 const netFail = er => !!er && (!er.code || /fetch|network|load failed/i.test(er.message || "")); // no internet, as opposed to the server saying no
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 const baseUrl = () => location.origin + location.pathname;
-const qr = text => (window.qrSvg ? window.qrSvg(text) : "");
+const qr = (text, low) => (window.qrSvg ? window.qrSvg(text, low) : "");
+// Patient's own QR code. "p" = check-in saved at home (the data itself, compressed, never sent until the nurse scans it);
+// "t" = already checked in (just the random check-in id, so the nurse can open the record).
+const waNum = ph => { let d = String(ph || "").replace(/\D/g, ""); if (d.length === 7) d = "592" + d; return d; }; // Guyana numbers are 7 digits
+const b64u = {enc: u8 => { let s = ""; for (const c of u8) s += String.fromCharCode(c); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); },
+  dec: s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0))};
+const slim = o => { if (Array.isArray(o)) return o.map(slim); if (o && typeof o === "object") { const r = {};
+  for (const k in o) { const v = slim(o[k]); if (v === "" || v == null || (Array.isArray(v) && !v.length) || (typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length)) continue; r[k] = v; } return r; } return o; };
+async function packCode(obj) { const raw = new TextEncoder().encode(JSON.stringify(slim(obj)));
+  if (window.CompressionStream) try { return "CGY1Z." + b64u.enc(new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer())); } catch(e) {}
+  return "CGY1J." + b64u.enc(raw); }
+async function unpackCode(text) { const m = /^CGY1([ZJ])\.([A-Za-z0-9_-]+)$/.exec(String(text || "").trim()); if (!m) return null;
+  let u8 = b64u.dec(m[2]); if (m[1] === "Z") u8 = new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+  return JSON.parse(new TextDecoder().decode(u8)); }
 const todayGY = () => new Intl.DateTimeFormat("en-CA", {timeZone: "America/Guyana"}).format(new Date());
 const clock = ts => new Date(ts).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
 const minsSince = ts => Math.max(0, Math.round((Date.now() - new Date(ts)) / 60000));
@@ -314,7 +327,7 @@ const downloadJson = (obj, filename) => { const a = document.createElement("a");
 // scan the arrival QR code inside the clinic. mode.arrive = {code, t}: the phone has just scanned that QR code.
 function startKiosk(key, mode = {}) {
   const HOME = mode.home || (mode.arrive && mode.arrive.code) || "", HK = "cgy-home-" + HOME, HT = "cgy-hticket-" + HOME;
-  let tok = mode.arrive ? mode.arrive.t : "", tokAt = Date.now(), qrTok = null, arrived = !!mode.arrive;
+  let tok = mode.arrive ? mode.arrive.t : "", tokAt = Date.now(), qrTok = null, arrived = !!mode.arrive, myCode = "", codeView = false, statusT = null;
   const tokFresh = () => tok && Date.now() - tokAt < 4.5 * 60000;
   const STEPN = ["About you","Where is the problem","Details","Health history","Your number"];
   let info = null, step = 0, cur, reg = null, view = "front", result = null, busy = false, error = "", idle, resetT;
@@ -342,7 +355,7 @@ function startKiosk(key, mode = {}) {
   const bar = () => `<div class="steps">${STEPN.map((_, i) => `<span class="${i <= step ? "on" : ""}"></span>`).join("")}</div><p class="stepname">Step ${step + 1} of 5 · ${STEPN[step]}</p>`;
   const chipSet = (cls, opts, val) => opts.map(o => `<button class="chip ${cls}" aria-pressed="${val === o}">${esc(o)}</button>`).join("");
   const bodySvg = () => (view === "front" ? FRONT : BACK).map(([r, tag, a]) => `<${tag} class="part${count(r) || reg === r ? " sel" : ""}" data-r="${r}" ${Object.entries(a).map(([k, v]) => `${k}="${v}"`).join(" ")}><title>${R[r].name}</title></${tag}>`).join("");
-  const restart = () => { step = 0; cur = fresh(); reg = null; view = "front"; result = null; error = ""; clearTimeout(resetT); render(); };
+  const restart = () => { codeView = false; clearInterval(statusT); step = 0; cur = fresh(); reg = null; view = "front"; result = null; error = ""; clearTimeout(resetT); render(); };
 
   function page() {
     if (!info) return `<div class="card"><h2>Starting kiosk…</h2>${error ? `<div class="err">${esc(error)}</div>` : ""}</div>`;
@@ -353,9 +366,9 @@ function startKiosk(key, mode = {}) {
       <div class="row"><div><label for="nm">Full name</label><input id="nm" autocomplete="off" value="${esc(cur.name)}"></div>
       <div><label for="ag">Age</label><input id="ag" inputmode="numeric" maxlength="3" value="${esc(cur.age)}"></div>
       <div><label for="sx">Sex</label><select id="sx"><option value="">Choose</option>${["Female","Male"].map(s => `<option ${cur.sex===s?"selected":""}>${s}</option>`).join("")}</select></div></div>
-      <div class="row"><div><label for="ph">Phone / WhatsApp (optional)</label><input id="ph" inputmode="tel" autocomplete="off" value="${esc(cur.phone)}"><p class="note" style="margin:6px 0 0">We can message you when it's your turn.</p></div>
+      <div class="row"><div><label for="ph">${HOME ? "Your WhatsApp number" : "Phone / WhatsApp (optional)"}</label><input id="ph" inputmode="tel" autocomplete="off" value="${esc(cur.phone)}" ${HOME ? "required" : ""}><p class="note" style="margin:6px 0 0">${HOME ? "We'll put your check-in code in WhatsApp so it's easy to find at the clinic." : "We can message you when it's your turn."}</p></div>
       <div><label for="ei">eHealth or ID number (optional)</label><input id="ei" autocomplete="off" value="${esc(cur.eid)}"></div></div>
-      <div class="btns"><button class="btn" id="next">Next</button></div>
+      ${err}<div class="btns"><button class="btn" id="next">Next</button></div>
       ${!HOME && qrTok ? `<div class="arrq"><div class="qr" aria-hidden="true">${qr(qrTok)}</div><div><b>Filled in the form at home?</b><br>Scan this code with your phone camera to get your number. No need to use this screen.</div></div>` : ""}`;
     if (step === 1) {
       const list = Object.keys(R).map(r => `<button class="chip reg" data-r="${r}" aria-pressed="${reg===r}"><span>${R[r].name}<br><small>${R[r].hint}</small></span>${count(r)?`<span class="n">${count(r)}</span>`:""}</button>`).join("");
@@ -388,20 +401,28 @@ function startKiosk(key, mode = {}) {
       ${err}<p class="note">By pressing the button you agree that this clinic's staff can see this information to treat you.</p>
       <div class="btns"><button class="btn ghost" id="back">Back</button><button class="btn" id="finish" ${busy?"disabled":""}>${busy?"Sending…":HOME && !tokFresh()?"Save my check-in":"Get my number"}</button></div>`;
     const t = result;
+    if (codeView) return `<div class="panel" style="text-align:center;max-width:520px;margin:10px auto"><h2 style="margin-top:0">${t.saved ? "Show this to the nurse" : "Your code"}</h2>
+      <p>${t.saved ? "The nurse will scan it to check you in. Turn your screen brightness up." : "The nurse can scan it to open your details quickly."}</p>
+      <div style="background:#fff;padding:10px;border-radius:14px;max-width:380px;margin:0 auto">${myCode ? qr(myCode, true) : "…"}</div>
+      ${t.saved ? `<p class="note">Your number will appear here as soon as the nurse scans it.</p>` : `<p style="font-size:22px"><b>Number ${esc(t.ticket)}</b></p>`}
+      <div class="btns" style="justify-content:center"><button class="btn ghost" id="hidecode">Back</button></div></div>`;
     if (t.saved) return `<div class="panel" style="text-align:center;max-width:520px;margin:10px auto"><h1 style="margin-top:0">Your check-in is saved</h1>
       <p>It's saved on this phone only. Nothing has been sent yet.</p>
       <p><b>When you arrive at ${esc(info.clinic_name)}</b>, scan the QR code on the kiosk or the waiting-room TV with your phone camera. You'll get your number straight away.</p>
       <p class="note">Your place in line starts when you scan at the clinic.</p>
       ${t.level === 1 ? `<div class="urgent">Your answers suggest you may need urgent care. Don't wait: call 913 for an ambulance or go to the nearest emergency room now.</div>` : ""}
       ${error ? `<div class="err">${esc(error)}</div>` : ""}
-      <div class="btns" style="justify-content:center"><button class="btn ghost" id="edit">Change my answers</button><button class="btn ghost" id="forget">Delete it</button></div></div>`;
+      <div class="btns" style="justify-content:center"><button class="btn" id="towa">Send my code to my WhatsApp</button></div>
+      <p class="note">WhatsApp opens with the message ready. Tap send. At the clinic, open the message, tap the link and show the code to the nurse.</p>
+      <div class="btns" style="justify-content:center;margin-top:4px"><button class="btn ghost" id="mycode">Show my code now</button></div>
+      <div class="btns" style="justify-content:center;margin-top:8px"><button class="btn ghost" id="edit">Change my answers</button><button class="btn ghost" id="forget">Delete it</button></div></div>`;
     return `${bar()}<div class="ticket L${t.level}"><div>Your number</div><div class="num">${esc(t.ticket)}</div>
       <div>${t.level === 1 ? "Please go to the nurse's desk now." : t.level === 2 ? "A nurse will check on you shortly. Please take a seat." : "Please take a seat and watch the screen for your number."}</div>
       ${t.offline ? (t.level === 1 ? `<div class="alert">Show this screen to the nurse.</div>` : `<p class="note">The internet is down, so your check-in is saved on this tablet and will reach the nurse automatically. Your number may be called a little later than usual.</p>`)
         : t.level === 1 ? `<div class="alert">The nurse has been alerted.</div>` : `<p class="note">About ${esc(t.ahead)} ${t.ahead === 1 ? "person" : "people"} ahead of you.</p>`}</div>
       <p class="note" style="text-align:center">Remember your number. This is not a diagnosis. If you feel worse while waiting, tell a nurse right away.</p>
       ${HOME ? `<p class="note" style="text-align:center">Keep this page open. You can reopen the same link to see your number again today.</p>
-      <div class="btns" style="justify-content:center"><button class="btn ghost" id="newci">Start a new check-in</button></div>`
+      <div class="btns" style="justify-content:center">${t.home_id ? `<button class="btn" id="mycode">Show my code</button>` : ""}<button class="btn ghost" id="newci">Start a new check-in</button></div>`
       : `<div class="btns" style="justify-content:center"><button class="btn" id="done">Done</button></div>`}`;
   }
   function render() {
@@ -411,12 +432,16 @@ function startKiosk(key, mode = {}) {
   const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : null; };
   const readForm = () => { const m = {nm:"name",ag:"age",sx:"sex",ph:"phone",ei:"eid",tw:"triedWhat",al:"allergy",md:"meds",nt:"notes"}; for (const id in m) { const v = val(id); if (v !== null) cur[m[id]] = v.slice(0, 600); } };
   const bump = () => { clearTimeout(idle); if (!HOME && step > 0 && step < 4) idle = setTimeout(restart, 120000); };
+  function watch(sv, ms) { // wait for the nurse's scan, then show the number on this page too
+    clearInterval(statusT);
+    statusT = setInterval(async () => { const { data } = await sb.rpc("home_status", {p_home_id: sv.id});
+      if (data && data[0]) { clearInterval(statusT); codeView = false; step = 4; result = {...data[0], home_id: sv.id}; store.set(HT, {...result, day: todayGY()}); try { localStorage.removeItem(HK); } catch(e) {} render(); } }, ms); }
   async function sendHome() { // phone is inside the clinic (fresh QR code): send the saved check-in
     const sv = store.get(HK, null); if (!sv) return;
     busy = true; error = ""; render();
     const { data, error: er } = await sb.rpc("home_check_in", {p_code: HOME, p_token: tok, ...sv.args, p_home_id: sv.id});
     busy = false;
-    if (data && data[0]) { result = {...data[0]}; store.set(HT, {...result, day: todayGY()}); try { localStorage.removeItem(HK); } catch(e) {} step = 4; }
+    if (data && data[0]) { result = {...data[0], home_id: sv.id}; store.set(HT, {...result, day: todayGY()}); try { localStorage.removeItem(HK); } catch(e) {} step = 4; }
     else { result = {saved: true, level: sv.level}; step = 4;
       error = er && (er.code === "P0002" || /expired/i.test(er.message || "")) ? "The QR code has timed out. Please scan the code on the kiosk or TV again."
         : netFail(er) ? "Your phone has no internet. Connect to Wi-Fi or mobile data and scan the code again." : "Sorry, we couldn't check you in. Please use the kiosk or see the front desk."; }
@@ -425,7 +450,8 @@ function startKiosk(key, mode = {}) {
   root.addEventListener("click", async e => {
     const t = e.target.closest("button, .part"); if (!t) return;
     const c = t.classList, txt = t.textContent; readForm(); bump();
-    if (t.id === "next") { step++; reg = null; scrollTo(0, 0); }
+    if (t.id === "next") { if (HOME && step === 0 && waNum(cur.phone).length < 10) { error = "Please add your WhatsApp number."; render(); return; }
+      error = ""; step++; reg = null; scrollTo(0, 0); }
     else if (t.id === "back") { step--; scrollTo(0, 0); }
     else if (t.id === "finish") {
       busy = true; error = ""; render();
@@ -448,6 +474,20 @@ function startKiosk(key, mode = {}) {
       result = data[0]; step = 4; clearTimeout(idle); resetT = setTimeout(restart, 30000); scrollTo(0, 0);
     }
     else if (t.id === "done") return restart();
+    else if (t.id === "mycode") { const sv = store.get(HK, null);
+      myCode = ""; codeView = true; render();
+      myCode = result.saved && sv ? await packCode({k: "p", c: HOME, id: sv.id, a: sv.args}) : await packCode({k: "t", id: result.home_id});
+      if (result.saved && sv) watch(sv, 4000);
+      render(); return; }
+    else if (t.id === "towa") { const sv = store.get(HK, null); if (!sv) return;
+      const w = window.open("about:blank", "_blank"); // open first, while the tap still counts, then fill in the address
+      const code = await packCode({k: "p", c: HOME, id: sv.id, a: sv.args}); watch(sv, 10000);
+      // The code goes after "#", so it stays on the phone: it is never sent to the website's server when the link is opened.
+      const link = baseUrl() + (Q.get("demo") != null ? "?demo=code" : "?code=1" + siteQ) + "#" + code;
+      const text = "My CheckIn GY code for " + (info ? info.clinic_name : "the clinic") + ". At the clinic, tap this link and show the code to the nurse:\n" + link;
+      const url = "https://wa.me/" + waNum(sv.args.p_patient.phone) + "?text=" + encodeURIComponent(text);
+      if (w) w.location.href = url; else location.href = url; return; }
+    else if (t.id === "hidecode") { clearInterval(statusT); codeView = false; }
     else if (t.id === "edit") { const sv = store.get(HK, null); if (sv) cur = Object.assign(fresh(), sv.args.p_patient); step = 0; result = null; error = ""; scrollTo(0, 0); }
     else if (t.id === "forget") { try { localStorage.removeItem(HK); } catch(e) {} return restart(); }
     else if (t.id === "newci") { try { localStorage.removeItem(HT); } catch(e) {} return restart(); }
@@ -492,6 +532,22 @@ function startKiosk(key, mode = {}) {
     if (netFail(er) && store.get("cgy-kinfo-" + key, null)) { info = store.get("cgy-kinfo-" + key, null); online = false; render(); return; } // offline: start from the saved details
     error = netFail(er) ? "No internet. Connect this tablet to the internet once to set it up." : "This kiosk link is not active. Ask the clinic admin to check the kiosk key."; render();
   });
+}
+
+// ===================== PATIENT CODE FROM A WHATSAPP LINK =====================
+// ?code=1#CGY1Z.… shows the patient's own QR code for the nurse to scan, and their number once they're checked in.
+async function startCodeView() {
+  const text = decodeURIComponent(location.hash.slice(1)); let d = null;
+  try { d = await unpackCode(text); } catch (e) {}
+  let ticket = null;
+  const render = () => { root.innerHTML = `<header><div class="brand"><i></i>CheckIn GY</div></header><main>${!d ? `<div class="card"><h2>This link is incomplete</h2><p>Open the whole link from your WhatsApp message, or use the kiosk at the clinic.</p></div>`
+    : ticket ? `<div class="ticket L${ticket.level}"><div>Your number</div><div class="num">${esc(ticket.ticket)}</div><div>${ticket.level === 1 ? "Please go to the nurse's desk now." : "Please take a seat and watch the screen for your number."}</div></div>`
+    : `<div class="panel" style="text-align:center;max-width:520px;margin:10px auto"><h2 style="margin-top:0">Show this to the nurse</h2><p>The nurse will scan it to check you in. Turn your screen brightness up.</p>
+      <div style="background:#fff;padding:10px;border-radius:14px;max-width:380px;margin:0 auto">${qr(text, true)}</div>
+      <p class="note">${d.a && d.a.p_patient && d.a.p_patient.name ? esc(d.a.p_patient.name) + " · " : ""}Your number will appear here as soon as the nurse scans it.</p></div>`}</main>`; };
+  render();
+  if (d && d.id) { const check = async () => { const { data } = await sb.rpc("home_status", {p_home_id: d.id}); if (data && data[0]) { ticket = data[0]; render(); } };
+    check(); setInterval(() => { if (!ticket) check(); }, 4000); }
 }
 
 // ===================== WAITING-ROOM DISPLAY =====================
@@ -547,6 +603,31 @@ function startDisplay(code) {
 // ===================== STAFF (NURSE + DOCTOR) =====================
 function startStaff() {
   const dg = {}; // repeat-emergency counts, fetched once per patient
+  let scan = null; // camera scanner for patients' own QR codes
+  async function openScanner() {
+    if (!("BarcodeDetector" in window) || !navigator.mediaDevices) { msg = "This device can't scan QR codes. Use a Samsung or other Android tablet with Chrome, or ask the patient to scan the code on the kiosk or TV."; render(); return; }
+    scan = {stop: false}; render();
+    try { scan.stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}}); }
+    catch (e) { scan = null; msg = "Couldn't open the camera. Allow camera access for this page and try again."; render(); return; }
+    const v = document.getElementById("scanv"); if (!v) return closeScanner(); v.srcObject = scan.stream; v.play().catch(() => {});
+    const det = new BarcodeDetector({formats: ["qr_code"]});
+    const loop = async () => { if (!scan || scan.stop) return;
+      try { const codes = await det.detect(v); if (codes.length) { const text = codes[0].rawValue; closeScanner(); return handleScan(text); } } catch (e) {}
+      setTimeout(loop, 250); };
+    loop(); }
+  function closeScanner() { if (scan) { scan.stop = true; if (scan.stream) scan.stream.getTracks().forEach(t => t.stop()); } scan = null; render(); }
+  async function handleScan(text) {
+    let d = null; try { d = await unpackCode(text); } catch (e) {}
+    if (!d || !d.k) { msg = "That isn't a CheckIn GY patient code."; render(); return; }
+    if (d.k === "t") { const r = rows.find(x => x.offline_id === d.id);
+      if (r) { openId = r.id; msg = ""; } else msg = "That patient isn't checked in here today."; render(); return; }
+    if (d.k === "p" && d.a && d.id) { msg = "Checking in…"; render();
+      const { data, error } = await sb.rpc("staff_scan_check_in", {p_patient: d.a.p_patient || {}, p_level: d.a.p_level, p_flags: d.a.p_flags || [], p_home_id: d.id});
+      if (error || !data || !data[0]) { msg = netFail(error) ? "No internet. Try again when the connection is back." : "Couldn't check this patient in. Please use the kiosk."; render(); return; }
+      await load(); const r = rows.find(x => x.offline_id === d.id); if (r) openId = r.id;
+      msg = ""; scanOk = "Checked in. Tell the patient their number: " + data[0].ticket + "."; render(); return; }
+    msg = "That code couldn't be read. Ask the patient to open it again."; render(); }
+  let scanOk = "";
   let me = null, clinic = null, rows = [], tab = "nurse", openId = null, live = true, msg = "", loginErr = "", busy = false, channel = null;
   let isAdmin = false, isStaff = false, adsList = [], playsToday = {}, plays30 = {}, clinicsAll = [], delArm = null, adMsg = "", adSaving = false;
   const THEMES = [["gold","Gold"],["white","White"],["green","Green"],["blue","Blue"],["red","Red"],["dark","Black"]];
@@ -755,8 +836,11 @@ function startStaff() {
     return `${navHtml()}
       <main class="wide">
       <div class="stats"><div><b>${active.length}</b><span>waiting now</span></div><div><b style="color:var(--red)">${n(1)}</b><span>emergency</span></div><div><b style="color:var(--amb)">${n(2)}</b><span>urgent</span></div><div><b>${avg} min</b><span>average wait</span></div><div><b>${seen}</b><span>seen today</span></div></div>
-      ${msg ? `<div class="err">${esc(msg)}</div>` : ""}
+      ${msg ? `<div class="err">${esc(msg)}</div>` : ""}${scanOk ? `<div class="warn" role="status">${esc(scanOk)}</div>` : ""}
+      ${scan ? `<div class="panel" style="text-align:center"><h3>Point the camera at the patient's QR code</h3><video id="scanv" playsinline muted style="width:100%;max-width:480px;border-radius:14px;background:#000"></video>
+        <div class="btns" style="justify-content:center"><button class="btn ghost" id="scanx">Cancel</button></div></div>` : ""}
       <div class="split"><div>
+        <p style="margin:0 0 12px"><button class="btn sm" id="scanbtn">Scan patient's code</button></p>
         ${tab === "doctor" ? `<form class="lookup" id="lk"><input id="no" autocapitalize="characters" placeholder="Ticket no. or code" aria-label="Ticket number"><button class="btn">Open</button></form>` : ""}
         <h2>${tab === "nurse" ? "Triage queue" : "Patients waiting"}</h2>${list}
         ${rows.length ? `<p style="margin-top:14px"><button class="btn sm ghost" id="fhirall">Download all of today's check-ins for EHR (FHIR)</button></p>` : ""}</div>
@@ -888,6 +972,8 @@ function startStaff() {
       const text = `Hello${first ? " " + first : ""}, this is ${clinic ? clinic.name : "the clinic"}. Ticket ${tk(r)}: it's your turn. Please come to ${room} now.`;
       window.open("https://wa.me/" + d + "?text=" + encodeURIComponent(text), "_blank", "noopener"); }
     else if (t.classList.contains("op")) { openId = t.dataset.id; render(); if (innerWidth < 900) document.querySelector(".slip")?.scrollIntoView({block: "start"}); }
+    else if (t.id === "scanbtn") { msg = ""; scanOk = ""; openScanner(); }
+    else if (t.id === "scanx") closeScanner();
     else if (t.id === "fhirall") downloadJson(toFhir(rows, clinic && clinic.name), "checkin-gy-" + todayGY() + ".fhir.json");
     else if (!r) return;
     else if (t.id === "fhir1") downloadJson(toFhir([r], clinic && clinic.name), "checkin-gy-" + r.day + "-" + tk(r) + ".fhir.json");
@@ -946,9 +1032,10 @@ function demoClient() {
     if (name === "kiosk_arrival_token") return ok({code: CLINIC.code, token: "demo"});
     if (name === "emergency_downgrades") return ok(0);
     if (name === "home_check_in" && a.p_token !== "demo") return Promise.resolve({data: null, error: {code: "P0002", message: "QR code expired"}});
-    if (name === "home_check_in") { const had = st.rows.find(r => r.home_id === a.p_home_id); if (had) return ok([{ticket: had.ticket, level: had.level, ahead: 0}]); }
-    if (name === "kiosk_check_in" || name === "home_check_in") { const lvl = Math.max(1, Math.min(3, +a.p_level || 3)), ticket = st.next++;
-      st.rows.push({id: "demo-" + ticket, home_id: a.p_home_id, via: name === "home_check_in" ? "home" : "kiosk", first_level: lvl, level_log: [], clinic_id: CLINIC.id, kiosk_id: "demo-kiosk", day: todayGY(), ticket, status: "waiting", level: lvl, flags: (a.p_flags || []).slice(0, 30), patient: a.p_patient, vitals: {}, room: null, called_at: null, seen_at: null, created_at: new Date().toISOString()});
+    if (name === "home_status") { const had = st.rows.find(r => r.home_id && r.home_id === a.p_home_id); return ok(had ? [{ticket: had.ticket, level: had.level, ahead: 0}] : []); }
+    if (name === "home_check_in" || name === "staff_scan_check_in") { const had = st.rows.find(r => r.home_id && r.home_id === a.p_home_id); if (had) return ok([{ticket: had.ticket, level: had.level, ahead: 0}]); }
+    if (name === "kiosk_check_in" || name === "home_check_in" || name === "staff_scan_check_in") { const lvl = Math.max(1, Math.min(3, +a.p_level || 3)), ticket = st.next++;
+      st.rows.push({id: "demo-" + ticket, home_id: a.p_home_id, offline_id: a.p_home_id || null, via: name === "kiosk_check_in" ? "kiosk" : "home", first_level: lvl, level_log: [], clinic_id: CLINIC.id, kiosk_id: "demo-kiosk", day: todayGY(), ticket, status: "waiting", level: lvl, flags: (a.p_flags || []).slice(0, 30), patient: a.p_patient, vitals: {}, room: null, called_at: null, seen_at: null, created_at: new Date().toISOString()});
       put(st); const ahead = st.rows.filter(r => r.status === "waiting" && r.level <= lvl && r.ticket !== ticket).length;
       return ok([{ticket, level: lvl, ahead}]); }
     if (name === "display_board") { const called = st.rows.filter(r => r.status === "called").sort((x, y) => new Date(y.called_at) - new Date(x.called_at)).slice(0, 8).map(r => ({ticket: r.ticket, room: r.room, called_at: r.called_at}));
@@ -989,6 +1076,7 @@ function startDemoHome() {
     sb = demoClient(); demoBar(DEMO);
     if (DEMO === "kiosk") startKiosk("demo");
     else if (DEMO === "home") startKiosk(null, {home: "DEMO1"});
+    else if (DEMO === "code") startCodeView();
     else if (DEMO === "arrive") startKiosk(null, {arrive: {code: "DEMO1", t: Q.get("t") || "demo"}});
     else if (DEMO === "tv") startDisplay("DEMO1");
     else if (DEMO === "staff") startStaff();
@@ -1002,7 +1090,8 @@ function startDemoHome() {
     if (error || !data) { root.innerHTML = '<div class="card"><h2>This link isn\'t active</h2><p>Ask your CheckIn GY administrator for the right link for your hospital.</p></div>'; return; }
     sb = window.supabase.createClient(data.url, data.key);
   }
-  if (Q.get("kiosk")) startKiosk(Q.get("kiosk"));
+  if (Q.get("code")) startCodeView();
+  else if (Q.get("kiosk")) startKiosk(Q.get("kiosk"));
   else if (Q.get("arrive")) startKiosk(null, {arrive: {code: Q.get("arrive").toUpperCase().slice(0, 12), t: (Q.get("t") || "").slice(0, 20)}});
   else if (Q.get("home")) startKiosk(null, {home: Q.get("home").toUpperCase().slice(0, 12)});
   else if (Q.get("display")) startDisplay(Q.get("display"));

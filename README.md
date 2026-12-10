@@ -67,3 +67,14 @@ Safeguards:
 - When a nurse changes a priority, the patient **always keeps their arrival time**. There is no option to send anyone to the back of the line.
 - Every priority change is recorded with the nurse's name and time, and shown on the patient's record.
 - **Repeat-emergency hint (staff only):** if the same phone or ID number was checked in as an emergency before and a nurse lowered it, the nurse sees a short note. It's a hint only; every patient is still assessed.
+
+## Patient's own QR code (scanned by the nurse)
+
+Patients who checked in at home can also show their **own** QR code, and the nurse scans it from the staff screen (**Scan patient's code**, using the tablet's camera).
+
+- **Before check-in:** the code holds the patient's saved answers. The nurse's scan checks them in (the nurse being there proves they've arrived), and the patient's phone shows their number by itself a few seconds later.
+- **After check-in:** the code just identifies the visit, so the nurse's scan opens the patient's record.
+- **WhatsApp:** at home, the WhatsApp number is required. **Send my code to my WhatsApp** opens WhatsApp with a message to the patient's own number containing a link to their code; they tap send. At the clinic they open the chat, tap the link and show the code, with no searching through the phone.
+- The code is in the part of the link after `#`, which browsers never send to the website's server, so the patient's answers stay on their phone and in their own WhatsApp until the nurse scans them.
+- Scanning needs a browser with QR support (Chrome on Android tablets such as the Samsung Galaxy Tab). On other devices the patient can scan the clinic's code instead.
+- Sending the message automatically (without the patient tapping send) would need Meta's paid WhatsApp Business API and a server, so it isn't used.
