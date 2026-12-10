@@ -285,3 +285,139 @@ returns jsonb language sql stable security definer set search_path = '' as $$
        from public.ads a, d where a.active and (a.clinic_id is null or a.clinic_id = c.id) and a.starts_on <= d.today and (a.ends_on is null or a.ends_on >= d.today)), '[]'::jsonb))
   from c
 $$;
+
+------------------------------------------------------------------
+-- 7. Home check-in with arrival QR code, priority history, repeat-emergency alert
+------------------------------------------------------------------
+-- Home check-in: patients fill in the form at home; it is only sent when they scan the
+-- QR code on the waiting-room TV, which changes every minute (proves they are in the building).
+alter table public.checkins add column if not exists via text not null default 'kiosk';
+alter table public.checkins add constraint checkins_via check (via in ('kiosk', 'home'));
+-- Priority history: the level the patient got at check-in, and every change a nurse makes.
+alter table public.checkins add column if not exists first_level int;
+alter table public.checkins add column if not exists level_log jsonb not null default '[]'::jsonb;
+update public.checkins set first_level = level where first_level is null;
+
+create table if not exists public.clinic_secrets(
+  clinic_id uuid primary key references public.clinics(id) on delete cascade,
+  arrival_secret text not null default encode(extensions.gen_random_bytes(24), 'hex'));
+alter table public.clinic_secrets enable row level security;
+revoke all on public.clinic_secrets from anon, authenticated;
+insert into public.clinic_secrets(clinic_id) select id from public.clinics on conflict do nothing;
+
+create or replace function public.add_clinic_secret() returns trigger language plpgsql security definer set search_path = '' as $$
+begin insert into public.clinic_secrets(clinic_id) values (new.id) on conflict do nothing; return new; end $$;
+drop trigger if exists clinics_secret on public.clinics;
+create trigger clinics_secret after insert on public.clinics for each row execute function public.add_clinic_secret();
+revoke execute on function public.add_clinic_secret() from public, anon, authenticated;
+
+create or replace function public.arrival_token(p_clinic uuid, p_minute bigint) returns text
+language sql stable security definer set search_path = '' as $$
+  select left(encode(extensions.hmac(p_minute::text, s.arrival_secret, 'sha256'), 'hex'), 12) from public.clinic_secrets s where s.clinic_id = p_clinic
+$$;
+revoke execute on function public.arrival_token(uuid, bigint) from public, anon, authenticated;
+
+create or replace function public.init_checkin() returns trigger language plpgsql security definer set search_path = '' as $$
+begin new.first_level := new.level; new.level_log := '[]'::jsonb; return new; end $$;
+drop trigger if exists checkins_init on public.checkins;
+create trigger checkins_init before insert on public.checkins for each row execute function public.init_checkin();
+revoke execute on function public.init_checkin() from public, anon, authenticated;
+
+create or replace function public.stamp_checkin() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  new.updated_by := auth.uid();
+  new.clinic_id := old.clinic_id; new.ticket := old.ticket; new.day := old.day; new.created_at := old.created_at;
+  new.offline_id := old.offline_id; new.offline_ref := old.offline_ref; new.via := old.via; new.first_level := old.first_level;
+  new.level_log := old.level_log;
+  -- A priority change never moves the patient's arrival time: they keep their place in line.
+  if new.level is distinct from old.level then
+    new.level_log := old.level_log || jsonb_build_array(jsonb_build_object('from', old.level, 'to', new.level, 'at', now(),
+      'by', coalesce((select full_name from public.staff where user_id = auth.uid()), 'Staff')));
+  end if;
+  if new.status = 'called' and old.status <> 'called' then new.called_at := now(); end if;
+  if new.status = 'seen' and old.status <> 'seen' then new.seen_at := now(); end if;
+  return new;
+end $$;
+
+create or replace function public.home_info(p_code text) returns table(clinic_name text)
+language sql stable security definer set search_path = '' as $$ select name from public.clinics where code = p_code $$;
+
+create or replace function public.home_check_in(p_code text, p_token text, p_patient jsonb, p_level int, p_flags text[], p_home_id uuid)
+returns table(ticket int, level int, ahead int)
+language plpgsql security definer set search_path = '' as $$
+declare v_clinic uuid; v_day date := (now() at time zone 'America/Guyana')::date; v_m bigint := floor(extract(epoch from now()) / 60);
+  v_ticket int; v_level int; v_id uuid; v_old record;
+begin
+  select id into v_clinic from public.clinics where code = p_code;
+  if v_clinic is null then raise exception 'Unknown clinic'; end if;
+  -- The QR code on the TV is valid for 5 minutes after it is shown.
+  if p_token is null or not exists (select 1 from generate_series(0, 4) g where public.arrival_token(v_clinic, v_m - g) = p_token) then
+    raise exception 'QR code expired' using errcode = 'P0002'; end if;
+  if p_home_id is null then raise exception 'Missing check-in id'; end if;
+  if p_patient is null or jsonb_typeof(p_patient) <> 'object' or length(p_patient::text) > 20000 then raise exception 'Invalid check-in data'; end if;
+  select c.id, c.ticket, c.level, c.day into v_old from public.checkins c where c.offline_id = p_home_id and c.clinic_id = v_clinic;
+  if v_old.id is not null then
+    return query select v_old.ticket, v_old.level,
+      (select count(*)::int from public.checkins c where c.clinic_id = v_clinic and c.day = v_old.day and c.status = 'waiting' and c.level <= v_old.level and c.id <> v_old.id);
+    return;
+  end if;
+  if (select count(*) from public.checkins c where c.clinic_id = v_clinic and c.via = 'home' and c.created_at > now() - interval '1 minute') >= 30 then
+    raise exception 'Too many check-ins right now. Please use the kiosk.'; end if;
+  v_level := greatest(1, least(3, coalesce(p_level, 3)));
+  perform pg_advisory_xact_lock(hashtext(v_clinic::text || v_day::text));
+  select coalesce(max(c.ticket), 100) + 1 into v_ticket from public.checkins c where c.clinic_id = v_clinic and c.day = v_day;
+  insert into public.checkins(clinic_id, kiosk_id, day, ticket, level, flags, patient, offline_id, via)
+  values (v_clinic, null, v_day, v_ticket, v_level, coalesce(p_flags[1:30], '{}'), p_patient, p_home_id, 'home')
+  returning id into v_id;
+  return query select v_ticket, v_level,
+    (select count(*)::int from public.checkins c where c.clinic_id = v_clinic and c.day = v_day and c.status = 'waiting' and c.level <= v_level and c.id <> v_id);
+end $$;
+revoke execute on function public.home_info(text), public.home_check_in(text, text, jsonb, int, text[], uuid) from public;
+grant execute on function public.home_info(text), public.home_check_in(text, text, jsonb, int, text[], uuid) to anon, authenticated;
+
+-- Pattern alert for nurses: how many earlier visits by the same phone or ID number
+-- were checked in as an emergency and then lowered by a nurse. Staff of the same clinic only.
+create or replace function public.emergency_downgrades(p_checkin uuid) returns int
+language sql stable security definer set search_path = '' as $$
+  with me as (select c.id, c.clinic_id, right(regexp_replace(coalesce(c.patient->>'phone', ''), '\D', '', 'g'), 7) as ph,
+                     upper(trim(coalesce(c.patient->>'eid', ''))) as eid
+              from public.checkins c where c.id = p_checkin and c.clinic_id = (select public.my_clinic()))
+  select count(*)::int from public.checkins o, me
+  where o.clinic_id = me.clinic_id and o.id <> me.id and o.created_at > now() - interval '1 year'
+    and o.first_level = 1 and exists (select 1 from jsonb_array_elements(o.level_log) e where (e->>'from')::int = 1 and (e->>'to')::int > 1)
+    and ((length(me.ph) = 7 and right(regexp_replace(coalesce(o.patient->>'phone', ''), '\D', '', 'g'), 7) = me.ph)
+      or (length(me.eid) >= 4 and upper(trim(coalesce(o.patient->>'eid', ''))) = me.eid))
+$$;
+revoke execute on function public.emergency_downgrades(uuid) from public, anon;
+grant execute on function public.emergency_downgrades(uuid) to authenticated;
+
+-- The arrival QR code is only given to screens inside the clinic: the kiosk, or a TV whose link includes a kiosk key.
+create or replace function public.kiosk_arrival_token(p_kiosk_key text) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('code', c.code, 'token', public.arrival_token(c.id, floor(extract(epoch from now()) / 60)::bigint))
+  from public.kiosks k join public.clinics c on c.id = k.clinic_id where k.kiosk_key = p_kiosk_key and k.active
+$$;
+revoke execute on function public.kiosk_arrival_token(text) from public;
+grant execute on function public.kiosk_arrival_token(text) to anon, authenticated;
+
+drop function if exists public.display_board(text);
+create or replace function public.display_board(p_code text, p_kiosk_key text default null)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  with c as (select id, name, ad_break_seconds from public.clinics where code = p_code),
+  d as (select (now() at time zone 'America/Guyana')::date as today)
+  select jsonb_build_object(
+    'clinic', c.name,
+    'ad_break', c.ad_break_seconds,
+    'arrive_token', case when exists (select 1 from public.kiosks k where k.kiosk_key = p_kiosk_key and k.clinic_id = c.id and k.active)
+                    then public.arrival_token(c.id, floor(extract(epoch from now()) / 60)::bigint) end,
+    'called', coalesce((select jsonb_agg(jsonb_build_object('ticket', x.ticket, 'ref', x.offline_ref, 'room', x.room, 'called_at', x.called_at) order by x.called_at desc)
+       from (select ticket, offline_ref, room, called_at from public.checkins, d
+             where clinic_id = c.id and day = d.today and status = 'called'
+             order by called_at desc limit 8) x), '[]'::jsonb),
+    'waiting', (select count(*) from public.checkins, d where clinic_id = c.id and day = d.today and status = 'waiting'),
+    'ads', coalesce((select jsonb_agg(jsonb_build_object('id', a.id, 'advertiser', a.advertiser, 'headline', a.headline, 'body', a.body, 'contact', a.contact, 'theme', a.theme, 'seconds', a.seconds) order by a.created_at)
+       from public.ads a, d where a.active and (a.clinic_id is null or a.clinic_id = c.id) and a.starts_on <= d.today and (a.ends_on is null or a.ends_on >= d.today)), '[]'::jsonb))
+  from c
+$$;
+revoke execute on function public.display_board(text, text) from public;
+grant execute on function public.display_board(text, text) to anon, authenticated;

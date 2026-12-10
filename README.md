@@ -45,3 +45,25 @@ Each file is a FHIR `transaction` Bundle that an EHR can import in one step. It 
 | Warning signs | Flag |
 
 Everything is marked as patient-reported, not a diagnosis. The file is built on the staff member's device from data they can already see.
+
+## Check in from home
+
+Patients fill in the check-in form on their own phone before they leave home, then skip the kiosk.
+
+1. Share the clinic's **home check-in link** (`?home=CODE`, listed on the admin screen) on WhatsApp, Facebook or posters.
+2. The form is saved **on the patient's phone only**. Nothing is sent from home.
+3. At the clinic, the patient scans the **arrival QR code** on the kiosk's welcome screen or the waiting-room TV. Their check-in is sent and they get their number straight away.
+4. **Their place in line starts when they scan**, the same as a kiosk patient. Home check-in skips the kiosk, not the queue.
+
+Safeguards:
+- The QR code changes every minute and works for 5 minutes, so it can't be photographed and used from home.
+- Only screens inside the clinic can show it: the kiosk, or a TV whose link includes a kiosk key (`&k=`). The public TV link alone doesn't reveal it. Keep TV links private.
+- If someone picks emergency symptoms at home, the phone tells them to call 913 or go to the emergency room now.
+- Scanning twice gives the same number. At most 30 home check-ins a minute per clinic.
+
+## Emergency checks and fairness
+
+- Choosing emergency symptoms sends the patient to the **nurse first**, not straight to the doctor. Patients see this before they finish: "If it isn't an emergency, you'll stay in your place in the normal line."
+- When a nurse changes a priority, the patient **always keeps their arrival time**. There is no option to send anyone to the back of the line.
+- Every priority change is recorded with the nurse's name and time, and shown on the patient's record.
+- **Repeat-emergency hint (staff only):** if the same phone or ID number was checked in as an emergency before and a nurse lowered it, the nurse sees a short note. It's a hint only; every patient is still assessed.
