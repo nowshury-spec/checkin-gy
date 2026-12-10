@@ -12,6 +12,7 @@
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif;overflow-x:clip}
 header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px max(3vw,16px);border-bottom:1px solid var(--line)}
+.offb{font-size:14px;font-weight:700;padding:5px 12px;border-radius:999px;background:var(--asoft);color:var(--amb)}
 .brand{font-weight:700;font-size:20px;display:flex;align-items:center;gap:10px}
 .brand i{width:26px;height:26px;border-radius:7px;background:var(--blue);position:relative;display:inline-block;flex:none}
 .brand i::before,.brand i::after{content:"";position:absolute;background:var(--blueink);left:50%;top:50%;transform:translate(-50%,-50%)}
@@ -160,6 +161,11 @@ const Q = new URLSearchParams(location.search);
 const SITE = (Q.get("site") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
 const siteQ = SITE ? "&site=" + SITE : "";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const tk = r => r.offline_ref || r.ref || r.ticket; // ticket label: offline code if the kiosk was offline
+const store = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) {} } };
+const netFail = er => !!er && (!er.code || /fetch|network|load failed/i.test(er.message || "")); // no internet, as opposed to the server saying no
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 const todayGY = () => new Intl.DateTimeFormat("en-CA", {timeZone: "America/Guyana"}).format(new Date());
 const clock = ts => new Date(ts).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
 const minsSince = ts => Math.max(0, Math.round((Date.now() - new Date(ts)) / 60000));
@@ -228,6 +234,23 @@ const summaryOf = p => {
 function startKiosk(key) {
   const STEPN = ["About you","Where is the problem","Details","Health history","Your number"];
   let info = null, step = 0, cur, reg = null, view = "front", result = null, busy = false, error = "", idle, resetT;
+  // Offline mode: check-ins made without internet wait in this outbox and are sent automatically later.
+  const OBX = "cgy-outbox-" + key, demoMode = key === "demo";
+  let outbox = demoMode ? [] : store.get(OBX, []), online = navigator.onLine, syncing = false;
+  const saveOutbox = () => store.set(OBX, outbox);
+  const uuid = () => crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+  const offlineRef = () => { // short code for the patient, e.g. "K-3": a letter for this tablet and a count for today
+    let letter = store.get("cgy-letter", ""); if (!letter) { letter = "ABCDEFGHJKLMNPRSTUVWXYZ"[Math.floor(Math.random() * 23)]; store.set("cgy-letter", letter); }
+    const c = store.get("cgy-offcount", {day: "", n: 0}); if (c.day !== todayGY()) { c.day = todayGY(); c.n = 0; }
+    c.n++; store.set("cgy-offcount", c); return letter + "-" + c.n; };
+  async function flush() {
+    if (syncing || !outbox.length) return; syncing = true;
+    while (outbox.length) { const o = outbox[0];
+      const { error: er } = await sb.rpc("kiosk_check_in", {...o.args, p_offline_id: o.id, p_offline_ref: o.ref, p_checked_in_at: o.at});
+      if (er) { if (netFail(er)) online = false; else { o.tries = (o.tries || 0) + 1; if (o.tries >= 5) { outbox.shift(); saveOutbox(); continue; } } break; }
+      online = true; outbox.shift(); saveOutbox(); }
+    syncing = false; if (step !== 4) render(); }
+  if (!demoMode) { addEventListener("online", () => { online = true; flush(); }); addEventListener("offline", () => { online = false; render(); }); setInterval(flush, 20000); }
   const fresh = () => ({name:"",age:"",sex:"",phone:"",eid:"",sym:{},side:{},ptype:{},dur:"",trend:"",pain:null,tried:"",triedWhat:"",cond:[],preg:"",allergy:"",meds:"",smoke:"",notes:""});
   cur = fresh();
   const count = r => (cur.sym[r] || []).length;
@@ -279,12 +302,14 @@ function startKiosk(key) {
     const t = result;
     return `${bar()}<div class="ticket L${t.level}"><div>Your number</div><div class="num">${esc(t.ticket)}</div>
       <div>${t.level === 1 ? "Please go to the nurse's desk now." : t.level === 2 ? "A nurse will check on you shortly. Please take a seat." : "Please take a seat and watch the screen for your number."}</div>
-      ${t.level === 1 ? `<div class="alert">The nurse has been alerted.</div>` : `<p class="note">About ${esc(t.ahead)} ${t.ahead === 1 ? "person" : "people"} ahead of you.</p>`}</div>
+      ${t.offline ? (t.level === 1 ? `<div class="alert">Show this screen to the nurse.</div>` : `<p class="note">The internet is down, so your check-in is saved on this tablet and will reach the nurse automatically. Your number may be called a little later than usual.</p>`)
+        : t.level === 1 ? `<div class="alert">The nurse has been alerted.</div>` : `<p class="note">About ${esc(t.ahead)} ${t.ahead === 1 ? "person" : "people"} ahead of you.</p>`}</div>
       <p class="note" style="text-align:center">Remember your number. This is not a diagnosis. If you feel worse while waiting, tell a nurse right away.</p>
       <div class="btns" style="justify-content:center"><button class="btn" id="done">Done</button></div>`;
   }
   function render() {
-    root.innerHTML = `<header><div class="brand"><i></i>CheckIn GY <small>${esc(info ? info.clinic_name : "")}</small></div></header><main>${page()}</main>`;
+    const off = !online || outbox.length ? `<span class="offb" role="status">${!online ? "Offline" : "Sending"}${outbox.length ? ` · ${outbox.length} check-in${outbox.length === 1 ? "" : "s"} waiting to send` : " · check-ins are saved on this tablet"}</span>` : "";
+    root.innerHTML = `<header><div class="brand"><i></i>CheckIn GY <small>${esc(info ? info.clinic_name : "")}</small></div>${off}</header><main>${page()}</main>`;
   }
   const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : null; };
   const readForm = () => { const m = {nm:"name",ag:"age",sx:"sex",ph:"phone",ei:"eid",tw:"triedWhat",al:"allergy",md:"meds",nt:"notes"}; for (const id in m) { const v = val(id); if (v !== null) cur[m[id]] = v.slice(0, 600); } };
@@ -300,8 +325,14 @@ function startKiosk(key) {
       const p = JSON.parse(JSON.stringify(cur));
       for (const r in p.sym) if (!p.sym[r].length) { delete p.sym[r]; delete p.side[r]; delete p.ptype[r]; }
       const tr = triage(p);
-      const { data, error: er } = await sb.rpc("kiosk_check_in", {p_kiosk_key: key, p_patient: p, p_level: tr.lvl, p_flags: [...tr.red, ...tr.amber]});
+      const args = {p_kiosk_key: key, p_patient: p, p_level: tr.lvl, p_flags: [...tr.red, ...tr.amber]};
+      let data = null, er = null;
+      if (online || demoMode) ({ data, error: er } = await sb.rpc("kiosk_check_in", args));
       busy = false;
+      if (!demoMode && (!online || netFail(er)) && outbox.length < 500) { // no internet: save on the tablet and send later
+        online = false; const o = {id: uuid(), ref: offlineRef(), at: new Date().toISOString(), args};
+        outbox.push(o); saveOutbox(); data = [{ticket: o.ref, level: tr.lvl, offline: true}]; er = null;
+      }
       if (er || !data || !data[0]) { error = "Sorry, we couldn't send your check-in. Please try again or see the nurse's desk."; render(); return; }
       result = data[0]; step = 4; clearTimeout(idle); resetT = setTimeout(restart, 30000); scrollTo(0, 0);
     }
@@ -325,8 +356,9 @@ function startKiosk(key) {
   root.addEventListener("input", bump);
   render();
   sb.rpc("kiosk_info", {p_kiosk_key: key}).then(({data, error: er}) => {
-    if (er || !data || !data[0]) { error = "This kiosk link is not active. Ask the clinic admin to check the kiosk key."; render(); return; }
-    info = data[0]; render();
+    if (data && data[0]) { info = data[0]; store.set("cgy-kinfo-" + key, info); online = true; render(); flush(); return; }
+    if (netFail(er) && store.get("cgy-kinfo-" + key, null)) { info = store.get("cgy-kinfo-" + key, null); online = false; render(); return; } // offline: start from the saved details
+    error = netFail(er) ? "No internet. Connect this tablet to the internet once to set it up." : "This kiosk link is not active. Ask the clinic admin to check the kiosk key."; render();
   });
 }
 
@@ -359,8 +391,8 @@ function startDisplay(code) {
     const prev = c.slice(1, ad ? 4 : 6), adKey = ad ? ad.id + "|" + adIdx : "", anim = adKey !== shownAd; shownAd = adKey;
     root.innerHTML = `<div class="tv"><header><div class="brand"><i></i>CheckIn GY <small>${esc(board ? board.clinic : "")}</small></div>
       <nav>${sound ? "" : `<button class="pill" id="snd">Tap to turn on sound</button>`}</nav></header>
-      <div class="tvmain"><div class="now${flash ? " flash" : ""}">${now ? `<div class="lab">Now calling</div><div class="big">${esc(now.ticket)}</div>${now.room ? `<div class="room">${esc(now.room)}</div>` : ""}` : `<div class="lab">${failed ? "Reconnecting…" : "Welcome. Please check in at the kiosk."}</div>`}</div>
-      <div class="tvside"><div class="prev"><h2>Recently called</h2>${prev.length ? `<ol>${prev.map(x => `<li><span>${esc(x.ticket)}</span><span>${esc(x.room || "")}</span></li>`).join("")}</ol>` : `<p style="opacity:.7">—</p>`}</div>
+      <div class="tvmain"><div class="now${flash ? " flash" : ""}">${now ? `<div class="lab">Now calling</div><div class="big">${esc(tk(now))}</div>${now.room ? `<div class="room">${esc(now.room)}</div>` : ""}` : `<div class="lab">${failed ? "Reconnecting…" : "Welcome. Please check in at the kiosk."}</div>`}</div>
+      <div class="tvside"><div class="prev"><h2>Recently called</h2>${prev.length ? `<ol>${prev.map(x => `<li><span>${esc(tk(x))}</span><span>${esc(x.room || "")}</span></li>`).join("")}</ol>` : `<p style="opacity:.7">—</p>`}</div>
       ${ad ? adCard(ad, anim) : ""}</div></div>
       <div class="tvfoot"><span>${board ? esc(board.waiting) + " waiting" : ""}</span><span>${new Date().toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</span></div></div>`;
   }
@@ -371,7 +403,7 @@ function startDisplay(code) {
       const sig = board.ads.map(a => a.id + a.seconds).join(",");
       if (sig !== adSig) { adSig = sig; adIdx = 0; showAd(false); }
       const top = data.called[0], k = top ? top.ticket + "|" + top.called_at : "";
-      if (k && lastKey && k !== lastKey) { holdUntil = Date.now() + CALL_PAUSE * 1000; adOn = false; later(() => showAd(true), CALL_PAUSE + 0.2); flash = true; speak(top.ticket, top.room); setTimeout(() => { flash = false; render(); }, 3200); }
+      if (k && lastKey && k !== lastKey) { holdUntil = Date.now() + CALL_PAUSE * 1000; adOn = false; later(() => showAd(true), CALL_PAUSE + 0.2); flash = true; speak(String(tk(top)).replace("-", " "), top.room); setTimeout(() => { flash = false; render(); }, 3200); }
       lastKey = k; }
     render();
   }
@@ -540,7 +572,7 @@ function startStaff() {
     const asks = [...new Set(Object.keys(p.sym || {}).flatMap(k => R[k] ? R[k].ask : []))];
     const reasons = [...new Set([...(r.flags || []), ...vf])];
     const status = r.status === "called" ? `<span class="tag called">Called · ${esc(r.room || "")}</span>` : r.status === "seen" ? `<span class="tag">Seen</span>` : r.status === "left" ? `<span class="tag">Left</span>` : "";
-    return `<div class="slip"><div class="top"><div><b>#${esc(r.ticket)}</b> &nbsp;${esc(p.name || "No name")}</div>
+    return `<div class="slip"><div class="top"><div><b>#${esc(tk(r))}</b>${r.offline_ref ? ` <small style="color:var(--mut)">(offline check-in · no. ${esc(r.ticket)})</small>` : ""} &nbsp;${esc(p.name || "No name")}</div>
       <div><span class="tag L${r.level}">${LV[r.level]}</span> ${status} <span style="color:var(--mut)">· in ${esc(clock(r.created_at))} · ${minsSince(r.created_at)} min</span></div></div>
       <div class="in"><p class="summary">${esc(summaryOf(p))}</p>
       ${reasons.length ? `<dl><dt>Why flagged</dt><dd class="${r.level === 1 ? "flags" : ""}">${esc(reasons.join(" · "))}</dd></dl>` : ""}
@@ -576,7 +608,7 @@ function startStaff() {
     const o = open();
     const list = q.length ? `<table class="stack"><thead><tr><th>No.</th><th>Patient</th><th>Main problem</th><th>Priority</th><th class="r">Wait</th><th></th></tr></thead><tbody>
       ${q.map(r => { const p = r.patient || {}, main = Object.values(p.sym || {}).flat()[0] || "—";
-        return `<tr class="${r.id === openId ? "open" : ""}"><td><b>${esc(r.ticket)}</b></td><td>${esc(p.name || "No name")}${p.age ? ", " + esc(p.age) : ""}</td><td>${esc(main)}</td>
+        return `<tr class="${r.id === openId ? "open" : ""}"><td><b>${esc(tk(r))}</b></td><td>${esc(p.name || "No name")}${p.age ? ", " + esc(p.age) : ""}</td><td>${esc(main)}</td>
         <td><span class="tag L${r.level}">${LV[r.level]}</span>${r.status === "called" ? ` <span class="tag called">${esc(r.room || "Called")}</span>` : ""}</td><td class="r">${minsSince(r.created_at)} min</td><td><button class="op" data-id="${esc(r.id)}">Open</button></td></tr>`; }).join("")}
       </tbody></table>` : `<p class="empty">No one is waiting right now. New check-ins appear here automatically.</p>`;
     return `${navHtml()}
@@ -584,7 +616,7 @@ function startStaff() {
       <div class="stats"><div><b>${active.length}</b><span>waiting now</span></div><div><b style="color:var(--red)">${n(1)}</b><span>emergency</span></div><div><b style="color:var(--amb)">${n(2)}</b><span>urgent</span></div><div><b>${avg} min</b><span>average wait</span></div><div><b>${seen}</b><span>seen today</span></div></div>
       ${msg ? `<div class="err">${esc(msg)}</div>` : ""}
       <div class="split"><div>
-        ${tab === "doctor" ? `<form class="lookup" id="lk"><input id="no" inputmode="numeric" placeholder="Ticket no." aria-label="Ticket number"><button class="btn">Open</button></form>` : ""}
+        ${tab === "doctor" ? `<form class="lookup" id="lk"><input id="no" autocapitalize="characters" placeholder="Ticket no. or code" aria-label="Ticket number"><button class="btn">Open</button></form>` : ""}
         <h2>${tab === "nurse" ? "Triage queue" : "Patients waiting"}</h2>${list}</div>
         <div>${o ? slip(o) : `<div class="panel"><h3>${tab === "nurse" ? "Pick a patient to triage" : "Type a ticket number or pick a patient"}</h3><p class="note">Emergencies are listed first. A red banner on the kiosk sends those patients straight to the nurse's desk.</p></div>`}</div></div>
       </main>`;
@@ -629,8 +661,9 @@ function startStaff() {
       if (error) { loginErr = "Wrong email or password."; render(); return; }
       boot(data.session);
     } else if (e.target.id === "lk") {
-      const n = parseInt(document.getElementById("no").value, 10), r = rows.find(x => x.ticket === n);
-      if (r) { openId = r.id; msg = ""; } else msg = "No ticket " + (isNaN(n) ? "" : n) + " today.";
+      const raw = document.getElementById("no").value.trim().toUpperCase().replace(/\s+/g, "-"), n = parseInt(raw, 10);
+      const r = rows.find(x => (x.offline_ref && x.offline_ref === raw) || (/^\d+$/.test(raw) && x.ticket === n));
+      if (r) { openId = r.id; msg = ""; } else msg = "No ticket " + raw + " today.";
       render();
     } else if (e.target.id === "fclinic") {
       const name = document.getElementById("c_name").value.trim(), raw = document.getElementById("c_code").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -710,7 +743,7 @@ function startStaff() {
       if (d.length === 7) d = "592" + d; if (d.length < 7) { msg = "That phone number looks incomplete."; render(); return; }
       const room = (document.getElementById("room") || {}).value || r.room || "the front desk";
       const first = String(p.name || "").trim().split(/\s+/)[0];
-      const text = `Hello${first ? " " + first : ""}, this is ${clinic ? clinic.name : "the clinic"}. Ticket ${r.ticket}: it's your turn. Please come to ${room} now.`;
+      const text = `Hello${first ? " " + first : ""}, this is ${clinic ? clinic.name : "the clinic"}. Ticket ${tk(r)}: it's your turn. Please come to ${room} now.`;
       window.open("https://wa.me/" + d + "?text=" + encodeURIComponent(text), "_blank", "noopener"); }
     else if (t.classList.contains("op")) { openId = t.dataset.id; render(); if (innerWidth < 900) document.querySelector(".slip")?.scrollIntoView({block: "start"}); }
     else if (!r) return;
@@ -809,7 +842,9 @@ function startDemoHome() {
     return;
   }
   if (SITE) {
-    const { data, error } = await sb.rpc("resolve_site", {p_code: SITE});
+    let { data, error } = await sb.rpc("resolve_site", {p_code: SITE});
+    if (data) store.set("cgy-site-" + SITE, data);
+    else if (netFail(error)) { data = store.get("cgy-site-" + SITE, null); error = null; } // offline: use the saved connection details
     if (error || !data) { root.innerHTML = '<div class="card"><h2>This link isn\'t active</h2><p>Ask your CheckIn GY administrator for the right link for your hospital.</p></div>'; return; }
     sb = window.supabase.createClient(data.url, data.key);
   }

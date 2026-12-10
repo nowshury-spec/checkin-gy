@@ -215,3 +215,73 @@ grant update (label, active) on public.kiosks to authenticated;
 alter table public.kiosks add constraint kiosks_label_len check (length(label) between 1 and 60);
 
 create policy "platform admin reads staff" on public.staff for select to authenticated using ((select public.is_platform_admin()));
+
+------------------------------------------------------------------
+-- 6. Offline mode
+------------------------------------------------------------------
+-- Offline check-ins: kiosks keep working without internet and send check-ins later.
+alter table public.checkins add column if not exists offline_id uuid;
+alter table public.checkins add column if not exists offline_ref text;
+alter table public.checkins add constraint checkins_offline_ref_len check (offline_ref is null or length(offline_ref) <= 12);
+create unique index if not exists checkins_offline_id_key on public.checkins(offline_id) where offline_id is not null;
+
+drop function if exists public.kiosk_check_in(text, jsonb, int, text[]);
+create or replace function public.kiosk_check_in(p_kiosk_key text, p_patient jsonb, p_level int, p_flags text[],
+  p_offline_id uuid default null, p_offline_ref text default null, p_checked_in_at timestamptz default null)
+returns table(ticket int, level int, ahead int)
+language plpgsql security definer set search_path = '' as $$
+declare k record; v_day date := (now() at time zone 'America/Guyana')::date; v_ticket int; v_level int; v_id uuid; v_at timestamptz := now(); v_old record;
+begin
+  select id, clinic_id into k from public.kiosks where kiosk_key = p_kiosk_key and active;
+  if k.id is null then raise exception 'Unknown or inactive kiosk'; end if;
+  if p_patient is null or jsonb_typeof(p_patient) <> 'object' or length(p_patient::text) > 20000 then raise exception 'Invalid check-in data'; end if;
+  if p_offline_ref is not null and (length(p_offline_ref) > 12 or p_offline_ref !~ '^[A-Z0-9-]+$') then raise exception 'Invalid offline code'; end if;
+  if p_offline_id is not null then
+    -- Already received (kiosk retried after a dropped connection): return the same ticket.
+    select c.id, c.ticket, c.level, c.day into v_old from public.checkins c where c.offline_id = p_offline_id and c.kiosk_id = k.id;
+    if v_old.id is not null then
+      return query select v_old.ticket, v_old.level,
+        (select count(*)::int from public.checkins c where c.clinic_id = k.clinic_id and c.day = v_old.day and c.status = 'waiting' and c.level <= v_old.level and c.id <> v_old.id);
+      return;
+    end if;
+    -- Keep the patient's real arrival time (never in the future, at most 12 hours back) so the queue stays fair.
+    v_at := greatest(now() - interval '12 hours', least(now(), coalesce(p_checked_in_at, now())));
+  end if;
+  v_level := greatest(1, least(3, coalesce(p_level, 3)));
+  perform pg_advisory_xact_lock(hashtext(k.clinic_id::text || v_day::text));
+  select coalesce(max(c.ticket), 100) + 1 into v_ticket from public.checkins c where c.clinic_id = k.clinic_id and c.day = v_day;
+  insert into public.checkins(clinic_id, kiosk_id, day, ticket, level, flags, patient, created_at, offline_id, offline_ref)
+  values (k.clinic_id, k.id, v_day, v_ticket, v_level, coalesce(p_flags[1:30], '{}'), p_patient, v_at, p_offline_id, case when p_offline_id is null then null else p_offline_ref end)
+  returning id into v_id;
+  return query select v_ticket, v_level,
+    (select count(*)::int from public.checkins c where c.clinic_id = k.clinic_id and c.day = v_day and c.status = 'waiting' and c.level <= v_level and c.id <> v_id);
+end $$;
+revoke execute on function public.kiosk_check_in(text, jsonb, int, text[], uuid, text, timestamptz) from public;
+grant execute on function public.kiosk_check_in(text, jsonb, int, text[], uuid, text, timestamptz) to anon, authenticated;
+
+create or replace function public.stamp_checkin() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  new.updated_by := auth.uid();
+  new.clinic_id := old.clinic_id; new.ticket := old.ticket; new.day := old.day; new.created_at := old.created_at;
+  new.offline_id := old.offline_id; new.offline_ref := old.offline_ref;
+  if new.status = 'called' and old.status <> 'called' then new.called_at := now(); end if;
+  if new.status = 'seen' and old.status <> 'seen' then new.seen_at := now(); end if;
+  return new;
+end $$;
+
+create or replace function public.display_board(p_code text)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  with c as (select id, name, ad_break_seconds from public.clinics where code = p_code),
+  d as (select (now() at time zone 'America/Guyana')::date as today)
+  select jsonb_build_object(
+    'clinic', c.name,
+    'ad_break', c.ad_break_seconds,
+    'called', coalesce((select jsonb_agg(jsonb_build_object('ticket', x.ticket, 'ref', x.offline_ref, 'room', x.room, 'called_at', x.called_at) order by x.called_at desc)
+       from (select ticket, offline_ref, room, called_at from public.checkins, d
+             where clinic_id = c.id and day = d.today and status = 'called'
+             order by called_at desc limit 8) x), '[]'::jsonb),
+    'waiting', (select count(*) from public.checkins, d where clinic_id = c.id and day = d.today and status = 'waiting'),
+    'ads', coalesce((select jsonb_agg(jsonb_build_object('id', a.id, 'advertiser', a.advertiser, 'headline', a.headline, 'body', a.body, 'contact', a.contact, 'theme', a.theme, 'seconds', a.seconds) order by a.created_at)
+       from public.ads a, d where a.active and (a.clinic_id is null or a.clinic_id = c.id) and a.starts_on <= d.today and (a.ends_on is null or a.ends_on >= d.today)), '[]'::jsonb))
+  from c
+$$;
