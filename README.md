@@ -52,12 +52,12 @@ Patients fill in the check-in form on their own phone before they leave home, th
 
 1. Share the clinic's **home check-in link** (`?home=CODE`, listed on the admin screen) on WhatsApp, Facebook or posters.
 2. The form is saved **on the patient's phone only**. Nothing is sent from home.
-3. At the clinic, the patient scans the **arrival QR code** on the kiosk's welcome screen or the waiting-room TV. Their check-in is sent and they get their number straight away.
+3. At the clinic, the patient scans the **arrival QR code** on the kiosk's welcome screen (or shows the nurse their own code). Their check-in is sent and they get their number straight away.
 4. **Their place in line starts when they scan**, the same as a kiosk patient. Home check-in skips the kiosk, not the queue.
 
 Safeguards:
 - The QR code changes every minute and works for 5 minutes, so it can't be photographed and used from home.
-- Only screens inside the clinic can show it: the kiosk, or a TV whose link includes a kiosk key (`&k=`). The public TV link alone doesn't reveal it. Keep TV links private.
+- Only the kiosk shows it (it uses the kiosk's secret key). The waiting-room TV does not show a QR code.
 - If someone picks emergency symptoms at home, the phone tells them to call 913 or go to the emergency room now.
 - Scanning twice gives the same number. At most 30 home check-ins a minute per clinic.
 

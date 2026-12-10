@@ -68,8 +68,6 @@ input:focus,textarea:focus,button:focus-visible,select:focus{outline:3px solid v
 .urgent{background:var(--rsoft);border-left:5px solid var(--red);border-radius:12px;padding:14px 16px;margin:14px 0;font-weight:700}
 .arrq{display:flex;gap:18px;align-items:center;flex-wrap:wrap;border:2px dashed var(--line);border-radius:18px;padding:14px 18px;margin-top:26px}
 .arrq>div:last-child{flex:1 1 220px}.arrq .qr{width:150px;flex:none;background:#fff;border-radius:10px;padding:4px}.arrq .qr svg{display:block;width:100%;height:auto}
-.tvqr{position:fixed;left:max(3vw,16px);bottom:clamp(56px,7vh,90px);max-width:min(44vw,520px);display:flex;gap:16px;align-items:center;background:#fff;color:#111;border-radius:18px;padding:12px 16px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
-.tvqr .qr{width:min(15vw,170px);flex:none}.tvqr .qr svg{display:block;width:100%;height:auto}.tvqr b{font-size:clamp(16px,1.6vw,26px)}
 .pick,#pickall{width:24px;height:24px;margin:0;accent-color:var(--gold,#8a6d0b);cursor:pointer}
 .hist{list-style:none;padding:0;margin:0 0 14px;font-size:15px;color:var(--mut)}.hist li{padding:2px 0}
 .alert{background:var(--red);color:#fff;border-radius:14px;padding:14px 16px;font-weight:700;margin:14px 0 0}
@@ -411,7 +409,7 @@ function startKiosk(key, mode = {}) {
       <div class="btns" style="justify-content:center"><button class="btn ghost" id="hidecode">Back</button></div></div>`;
     if (t.saved) return `<div class="panel" style="text-align:center;max-width:520px;margin:10px auto"><h1 style="margin-top:0">Your check-in is saved</h1>
       <p>It's saved on this phone only. Nothing has been sent yet.</p>
-      <p><b>When you arrive at ${esc(info.clinic_name)}</b>, scan the QR code on the kiosk or the waiting-room TV with your phone camera. You'll get your number straight away.</p>
+      <p><b>When you arrive at ${esc(info.clinic_name)}</b>, scan the QR code on the kiosk's screen with your phone camera, or show the nurse the code we send to your WhatsApp. You'll get your number straight away.</p>
       <p class="note">Your place in line starts when you scan at the clinic.</p>
       ${t.level === 1 ? `<div class="urgent">Your answers suggest you may need urgent care. Don't wait: call 913 for an ambulance or go to the nearest emergency room now.</div>` : ""}
       ${error ? `<div class="err">${esc(error)}</div>` : ""}
@@ -446,7 +444,7 @@ function startKiosk(key, mode = {}) {
     busy = false;
     if (data && data[0]) { result = {...data[0], home_id: sv.id}; store.set(HT, {...result, day: todayGY()}); try { localStorage.removeItem(HK); } catch(e) {} step = 4; }
     else { result = {saved: true, level: sv.level}; step = 4;
-      error = er && (er.code === "P0002" || /expired/i.test(er.message || "")) ? "The QR code has timed out. Please scan the code on the kiosk or TV again."
+      error = er && (er.code === "P0002" || /expired/i.test(er.message || "")) ? "The QR code has timed out. Please scan the code on the kiosk again."
         : netFail(er) ? "Your phone has no internet. Connect to Wi-Fi or mobile data and scan the code again." : "Sorry, we couldn't check you in. Please use the kiosk or see the front desk."; }
     scrollTo(0, 0); render(); }
 
@@ -584,12 +582,11 @@ function startDisplay(code) {
       <nav>${sound ? "" : `<button class="pill" id="snd">Tap to turn on sound</button>`}</nav></header>
       <div class="tvmain"><div class="now${flash ? " flash" : ""}">${now ? `<div class="lab">Now calling</div><div class="big">${esc(tk(now))}</div>${now.room ? `<div class="room">${esc(now.room)}</div>` : ""}` : `<div class="lab">${failed ? "Reconnecting…" : "Welcome. Please check in at the kiosk."}</div>`}</div>
       <div class="tvside"><div class="prev"><h2>Recently called</h2>${prev.length ? `<ol>${prev.map(x => `<li><span>${esc(tk(x))}</span><span>${esc(x.room || "")}</span></li>`).join("")}</ol>` : `<p style="opacity:.7">—</p>`}</div>
-      ${ad ? adCard(ad, anim) : ""}
-      ${board && board.arrive_token ? `<div class="tvqr"><div class="qr" aria-hidden="true">${qr(Q.get("demo") != null ? baseUrl() + "?demo=arrive&t=" + board.arrive_token : baseUrl() + "?arrive=" + encodeURIComponent(code) + "&t=" + board.arrive_token + siteQ)}</div><div><b>Checked in at home?</b><br>Scan with your phone camera to get your number.</div></div>` : ""}</div></div>
+      ${ad ? adCard(ad, anim) : ""}</div></div>
       <div class="tvfoot"><span>${board ? esc(board.waiting) + " waiting" : ""}</span><span>${new Date().toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</span></div></div>`;
   }
   async function poll() {
-    const { data, error } = await sb.rpc("display_board", {p_code: code, p_kiosk_key: Q.get("k") || null});
+    const { data, error } = await sb.rpc("display_board", {p_code: code});
     failed = !!error || !data;
     if (data) { board = data; if (!Array.isArray(board.ads)) board.ads = [];
       const sig = board.ads.map(a => a.id + a.seconds).join(",");
@@ -609,7 +606,7 @@ function startStaff() {
   const sel = new Set(); // reception: patients ticked to move on together
   let scan = null; // camera scanner for patients' own QR codes
   async function openScanner() {
-    if (!("BarcodeDetector" in window) || !navigator.mediaDevices) { msg = "This device can't scan QR codes. Use a Samsung or other Android tablet with Chrome, or ask the patient to scan the code on the kiosk or TV."; render(); return; }
+    if (!("BarcodeDetector" in window) || !navigator.mediaDevices) { msg = "This device can't scan QR codes. Use a Samsung or other Android tablet with Chrome, or ask the patient to scan the code on the kiosk."; render(); return; }
     scan = {stop: false}; render();
     try { scan.stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}}); }
     catch (e) { scan = null; msg = "Couldn't open the camera. Allow camera access for this page and try again."; render(); return; }
@@ -747,8 +744,7 @@ function startStaff() {
           <button class="btn sm" ${admBusy ? "disabled" : ""}>Register private database</button><p class="note">Only the publishable key goes here. Never paste a secret or service key.</p></form></div>`}
       ${adm.clinics.map(c => { const ks = adm.kiosks.filter(k => k.clinic_id === c.id), st = adm.staff.filter(x => x.clinic_id === c.id);
         return `<div class="panel"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline"><h3 style="margin:0">${esc(c.name)}</h3><span class="tag">${esc(c.code)}</span></div>
-        ${(() => { const k1 = ks.find(k => k.active); return linkRow("Waiting-room TV:", baseUrl() + "?display=" + c.code + (k1 ? "&k=" + k1.kiosk_key : "") + siteQ, "tv" + c.id); })()}
-        <p class="note" style="margin:-4px 0 8px">Keep the TV link private: it shows the arrival QR code. Add a kiosk first so the TV can show it.</p>
+        ${linkRow("Waiting-room TV:", baseUrl() + "?display=" + c.code + siteQ, "tv" + c.id)}
         ${linkRow("Home check-in (share on WhatsApp, Facebook or posters):", baseUrl() + "?home=" + c.code + siteQ, "h" + c.id)}
         <p class="sec" style="margin-top:18px">Kiosks</p>
         ${ks.length ? ks.map(k => `<div style="border-bottom:1px solid var(--line);padding:8px 0"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${esc(k.label)}</b>
